@@ -1,0 +1,26 @@
+{
+  "name": "@weave/config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./eslint": "./eslint/index.js",
+    "./tsconfig/*.json": "./tsconfig/*.json",
+    "./tokens.css": "./tokens/tokens.css",
+    "./tailwind.css": "./tailwind/theme.css"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@eslint/js": "10.0.1",
+    "globals": "17.15.0",
+    "typescript-eslint": "8.75.0"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2",
+    "typescript": "6.0.3",
+    "@types/node": "22.20.7"
+  }
+}

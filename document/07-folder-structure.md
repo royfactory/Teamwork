@@ -1,0 +1,172 @@
+# 폴더 구조 및 개발 작업 환경
+
+> 기준 문서: [04-architecture.md](./04-architecture.md) §4 (이 문서가 §4를 상세화한다)
+> 작성일: 2026-12-08 · 상태: **확정 (v1.0)**
+
+---
+
+## 1. 전체 구조
+
+저장소 루트는 `/workshop/teamwork`이다. 저장소 이름과 루트 `package.json`의 name은 `sae-a-weave`로 한다.
+
+```
+sae-a-weave/
+├── CLAUDE.md                    # 프로젝트 전체 규칙 (Claude Code가 항상 읽음)
+├── .claude/
+│   ├── skills/                  # 반복 작업 절차 (§4)
+│   └── agents/                  # 역할별 서브에이전트 (§5)
+├── .github/workflows/ci.yml     # lint · format · typecheck · test · build + pg_bigm 이미지 검사
+├── document/                    # 설계 문서 01~07 (진실의 원천)
+│   └── CLAUDE.md
+│
+├── apps/
+│   ├── web/                     # React SPA — 웹과 데스크톱이 같이 쓰는 UI
+│   │   ├── CLAUDE.md
+│   │   ├── public/fonts/        # Pretendard, JetBrains Mono, D2Coding (직접 호스팅)
+│   │   └── src/
+│   │       ├── app/             # 라우팅, 앱 셸 레이아웃(레일/사이드바/본문/우측 패널)
+│   │       ├── features/        # 기능 단위 폴더: auth, workspace, sidebar, channel, message-list,
+│   │       │                    # composer, thread-panel, search, activity, quick-switcher, settings, admin
+│   │       ├── realtime/        # WS 클라이언트, 재연결, 커서, 이벤트 → 스토어 반영
+│   │       ├── stores/          # Zustand 스토어
+│   │       ├── api/             # fetch 래퍼, TanStack Query 훅
+│   │       ├── platform/        # web / desktop 분기 (알림, 뱃지, 딥링크)
+│   │       └── i18n/locales/    # ko(기본), en
+│   │
+│   ├── desktop/                 # Electron 셸 — 호스팅된 웹 앱을 로드 (ADR-05)
+│   │   ├── CLAUDE.md
+│   │   ├── build/               # 아이콘, 서명·패키징 설정
+│   │   └── src/
+│   │       ├── main/            # 창, 트레이, 알림, 뱃지, 딥링크, 자동 업데이트
+│   │       └── preload/         # window.weaveDesktop 브리지
+│   │
+│   └── server/                  # NestJS — 하나의 코드베이스, 역할 3개 (--role=api|gateway|worker)
+│       ├── CLAUDE.md
+│       ├── scripts/dev.mjs      # 개발 모드: tsc --watch + 역할 3개 node --watch
+│       ├── src/
+│       │   ├── main.ts          # 역할 분기
+│       │   ├── config.ts        # 환경변수 검증 (Zod). process.env는 여기서만 읽는다
+│       │   ├── app.module.ts    # Nest 루트 모듈 (api 역할)
+│       │   ├── roles/           # api.ts, gateway.ts, worker.ts — 역할별 시작 코드
+│       │   ├── modules/         # 도메인 모듈: auth, users, workspaces, channels, messages, threads,
+│       │   │                    # reactions, files, search, notifications, presence, drafts, admin
+│       │   ├── realtime/
+│       │   │   ├── publisher/   # 커밋 후 Redis PUBLISH, events 기록 헬퍼
+│       │   │   └── gateway/     # WebSocket 서버, 구독 필터, 구멍 보충, heartbeat
+│       │   ├── jobs/            # jobs 아웃박스 처리기(PostgreSQL), cron
+│       │   └── common/
+│       │       ├── permission/  # 권한 정책 테이블 + can() (03 §12)
+│       │       ├── guards/      # 인증, 워크스페이스 멤버십 가드
+│       │       ├── filters/     # 에러 → { error: { code } } 변환
+│       │       ├── infra/       # DB·Redis 연결, 로거, DI 토큰
+│       │       └── rate-limit/
+│       └── test/
+│           ├── integration/     # Testcontainers (PG, Redis, SeaweedFS)
+│           ├── permission/      # 정책 테이블에서 자동 생성하는 권한 테스트
+│           └── realtime/        # 다중 클라이언트, 재연결, 구멍 보충
+│
+├── packages/
+│   ├── shared/                  # 프론트·서버 공용. 다른 패키지에 의존하지 않는다
+│   │   └── src/
+│   │       ├── schemas/         # Zod 요청·응답 스키마 (API 계약)
+│   │       ├── events/          # 실시간 이벤트 타입과 페이로드 스키마 (04 §7.3)
+│   │       ├── errors/          # 에러 코드 상수
+│   │       ├── search-query/    # 검색 수식어 파서 (SRCH-02)
+│   │       └── constants/       # 길이 제한, 기본값 (40,000자, 100MB 등)
+│   ├── db/                      # Drizzle 스키마, SQL 마이그레이션, 시드 (05 문서)
+│   │   ├── src/schema/          # 도메인별 테이블
+│   │   ├── src/seed/            # 결정적 개발 시드
+│   │   ├── src/cli/             # migrate, seed CLI
+│   │   ├── src/testing/         # Testcontainers 헬퍼
+│   │   └── migrations/          # 0000 확장 → 0001 Drizzle 생성 → 0002 직접 SQL
+│   ├── providers/               # Storage/Mail/Auth/Search/Push 인터페이스 + 구현체 (04 §9)
+│   ├── editor/                  # Tiptap 확장 + 메시지 렌더러 (렌더러는 여기에만 둔다)
+│   │   └── src/{extensions,renderer}
+│   ├── ui/                      # 디자인 시스템 컴포넌트 (06 문서)
+│   │   ├── assets/brand/        # 회사 로고 SVG 원본 (브랜드 담당 부서에서 받을 것)
+│   │   └── src/{primitives,messenger,hooks}
+│   └── config/                  # 공용 설정
+│       ├── tokens/              # 디자인 토큰 JSON + 빌드 + 대비 검사 (06 §7)
+│       ├── eslint/
+│       ├── tsconfig/
+│       └── tailwind/
+│
+├── infra/
+│   ├── CLAUDE.md
+│   ├── docker-compose.yml       # postgres, redis, storage(SeaweedFS), mailpit, mock-oauth
+│   ├── postgres/                # PostgreSQL 17 + pg_bigm Dockerfile, initdb/
+│   └── storage/s3.json          # SeaweedFS 개발용 S3 계정
+│
+└── tests/
+    ├── e2e/                     # Playwright (브라우저 2개 동시, Electron)
+    └── load/                    # k6 (WebSocket 2,000 연결)
+```
+
+> 04 §4에 있던 `apps/mock-services/`는 만들지 않는다. Mock OAuth는 `infra/docker-compose.yml`의 컨테이너로 대신한다.
+
+---
+
+## 2. 의존성 방향
+
+```
+apps/web ─────┬──▶ packages/ui ──▶ packages/config(tokens)
+              ├──▶ packages/editor ──┐
+              └──▶ packages/shared ◀─┤
+apps/desktop ────▶ packages/shared   │   (브리지 타입만)
+apps/server ──┬──▶ packages/shared ◀─┘
+              ├──▶ packages/db
+              ├──▶ packages/providers ──▶ packages/shared
+              └──▶ packages/editor    (이메일 미리보기 렌더링)
+```
+
+| 규칙 | 이유 |
+|---|---|
+| `apps/*`는 다른 `apps/*`를 import하지 않는다 | 배포 단위를 분리한다 |
+| `packages/shared`는 어떤 내부 패키지에도 의존하지 않는다 | 계약(스키마, 이벤트)이 가장 아래 계층에 있어야 한다 |
+| `packages/ui`는 `apps/web`의 스토어나 API를 모른다 | 컴포넌트는 props로만 데이터를 받는다 |
+| `packages/db`는 서버에서만 쓴다 | 웹 번들에 DB 코드가 들어가지 않게 한다 |
+| 비즈니스 로직은 `packages/providers`의 구현체를 직접 import하지 않는다 | 인터페이스만 쓰고, 구현체는 환경변수로 고른다 (02 §5) |
+
+ESLint `import/no-restricted-paths`로 위 규칙을 강제한다(2주차 세팅).
+
+---
+
+## 3. 이름 규칙
+
+| 대상 | 규칙 | 예 |
+|---|---|---|
+| 패키지 이름 | `@weave/<폴더명>` | `@weave/shared`, `@weave/ui` |
+| 폴더, 파일 | `kebab-case` | `message-list/`, `use-unread.ts` |
+| React 컴포넌트 파일 | `PascalCase.tsx` | `MessageItem.tsx` |
+| 서버 모듈 | `modules/<도메인>/<도메인>.{module,controller,service,repository}.ts` | `modules/messages/messages.service.ts` |
+| 이벤트 타입 | `도메인.과거형동사` | `message.created`, `reaction.added` |
+| 에러 코드 | `UPPER_SNAKE` | `CHANNEL_NOT_FOUND` |
+| DB | `snake_case`, 테이블은 복수형 | 05 §1 |
+| 테스트 | 소스 옆 `*.test.ts`, 통합 테스트는 `test/` 아래 | |
+| 테스트 이름 | 요구사항 ID로 시작 | `it('MSG-01 같은 clientMsgId 재전송은 기존 메시지를 반환한다')` |
+| 커밋, PR 제목 | 요구사항 ID를 붙인다 | `feat(messages): MSG-05 메시지 편집` |
+
+---
+
+## 4. Claude Code 스킬 (`.claude/skills/`)
+
+| 스킬 | 언제 쓰나 |
+|---|---|
+| `implement-requirement` | 요구사항 ID(예: `MSG-03`)를 받아 문서 확인 → 계층별 구현 → 인수 조건별 테스트 → 03 체크박스 갱신까지 한 번에 진행 |
+| `add-api-endpoint` | REST 엔드포인트 추가: Zod 스키마 → 컨트롤러·서비스 → 권한 → 이벤트 → 테스트 |
+| `add-realtime-event` | 실시간 이벤트 타입 추가: 카탈로그 → audience → 발행 → Gateway 필터 → 클라이언트 반영 → 재연결 복구 |
+| `db-migration` | 테이블·컬럼·인덱스 변경: Drizzle 스키마 + SQL 마이그레이션 + 05 문서 갱신 |
+| `ui-component` | `packages/ui` 컴포넌트 추가: 시맨틱 토큰, 상태, 다크 테마, 접근성, 대비 검사 |
+| `dev-env` | 로컬 개발 환경 기동, 시드, 동작 확인 |
+| `doc-sync` | 설계가 바뀌었을 때 01~07 문서의 관련 부분을 모두 찾아 함께 고치기 |
+
+## 5. Claude Code 서브에이전트 (`.claude/agents/`)
+
+| 에이전트 | 역할 | 쓰기 권한 |
+|---|---|---|
+| `backend-engineer` | `apps/server`, `packages/{db,providers,shared}` 구현 | ✅ |
+| `frontend-engineer` | `apps/web`, `packages/{ui,editor}` 구현 | ✅ |
+| `desktop-engineer` | `apps/desktop` 구현, 브리지, 패키징 | ✅ |
+| `qa-engineer` | 인수 조건 → 테스트 작성, 실시간·E2E 시나리오 검증 | ✅ (테스트 파일만) |
+| `security-reviewer` | 권한(ADM-03), XSS, 파일, 세션, Rate limit 검토 | ❌ 읽기 전용 |
+| `design-reviewer` | 토큰 사용, 대비, 접근성, 06 문서 준수 검토 | ❌ 읽기 전용 |

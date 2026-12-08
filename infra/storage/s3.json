@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "weave-dev",
+      "credentials": [{ "accessKey": "weave-dev", "secretKey": "weave-dev-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "name": "@weave/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "node scripts/dev.mjs",
+    "start": "node --env-file-if-exists=../../.env dist/main.js",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:integration": "WEAVE_TEST_KIND=integration vitest run"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.5",
+    "@fastify/helmet": "13.2.1",
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-fastify": "12.6.3",
+    "@node-rs/argon2": "2.2.2",
+    "@weave/db": "workspace:*",
+    "@weave/providers": "workspace:*",
+    "@weave/shared": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "fastify": "5.12.8",
+    "ioredis": "6.1.1",
+    "jose": "6.3.0",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "uuidv7": "1.2.1",
+    "ws": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "12.6.3",
+    "@types/node": "22.20.7",
+    "@types/pg": "8.23.1",
+    "@types/ws": "8.18.2",
+    "@weave/config": "workspace:*",
+    "testcontainers": "12.2.2",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

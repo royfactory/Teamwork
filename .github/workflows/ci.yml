@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: lint · typecheck · test · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4 # 버전은 package.json의 packageManager를 따른다
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm test # 토큰 대비 검사(06 §2.4) 포함
+      - run: pnpm test:integration # Testcontainers: infra/postgres 이미지 빌드 + 마이그레이션·제약·검색 검증
+      - run: pnpm build
+
+  postgres-image:
+    name: postgres + pg_bigm 이미지
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 이미지 빌드
+        run: docker build -t weave-postgres:ci infra/postgres
+      - name: 한글 2-gram 검색 스모크 테스트 (05 §4.5)
+        run: |
+          docker run -d --name pg -e POSTGRES_USER=weave -e POSTGRES_PASSWORD=weave -e POSTGRES_DB=weave weave-postgres:ci
+          for i in $(seq 1 30); do docker exec pg pg_isready -U weave -d weave && break; sleep 1; done
+          sleep 2
+          docker exec -i pg psql -U weave -d weave -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TEMP TABLE t(body text);
+          INSERT INTO t VALUES ('오늘 배포했습니다'), ('회의록 정리');
+          CREATE INDEX ON t USING gin (body gin_bigm_ops);
+          DO $$ BEGIN
+            IF (SELECT count(*) FROM t WHERE body LIKE likequery('배포')) <> 1 THEN
+              RAISE EXCEPTION 'pg_bigm 한글 검색 실패';
+            END IF;
+          END $$;
+          SQL

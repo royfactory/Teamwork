@@ -1,0 +1,16 @@
+{
+  "name": "@weave/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:e2e": "playwright test",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.20.7",
+    "@weave/config": "workspace:*",
+    "typescript": "6.0.3"
+  }
+}

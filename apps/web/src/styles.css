@@ -1,0 +1,94 @@
+@import 'tailwindcss';
+@import '@weave/config/tokens.css';
+@import '@weave/config/tailwind.css';
+
+/* 공용 패키지의 클래스도 Tailwind가 찾도록 */
+@source '../../../packages/ui/src';
+@source '../../../packages/editor/src';
+
+/* 글꼴 파일(Pretendard 등)은 public/fonts에 직접 호스팅한다 (06 §3.1). 파일 추가 전까지는 시스템 글꼴로 대체된다. */
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.47;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+/* Tiptap 작성기 플레이스홀더 */
+.weave-composer p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--text-tertiary);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.weave-composer code {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.weave-composer pre {
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.weave-composer blockquote {
+  border-left: 3px solid var(--border-strong);
+  padding-left: 12px;
+  color: var(--text-secondary);
+}
+.weave-composer ul {
+  list-style: disc;
+  padding-left: 20px;
+}
+.weave-composer ol {
+  list-style: decimal;
+  padding-left: 20px;
+}
+.weave-composer a {
+  color: var(--text-link);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+  }
+}
+
+/* MSG-03/04 작성기 안 인라인 노드 (보낸 메시지는 렌더러가 같은 토큰으로 그린다) */
+.weave-composer .weave-mention {
+  border-radius: var(--radius-sm);
+  background: var(--bg-mention);
+  color: var(--text-link);
+  font-weight: 600;
+  padding: 0 2px;
+}
+.weave-composer .weave-broadcast {
+  background: var(--bg-broadcast);
+  color: var(--text-broadcast);
+}
+.weave-composer .weave-channel-link {
+  color: var(--text-link);
+  font-weight: 600;
+}
+.weave-composer .weave-emoji {
+  font-size: 1.15em;
+}

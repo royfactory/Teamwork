@@ -1,0 +1,664 @@
+# 데이터베이스 설계 (ERD)
+
+> 기준 문서: [03-requirements.md](./03-requirements.md), [04-architecture.md](./04-architecture.md) §5
+> 작성일: 2026-12-08 · 상태: **초안 (v0.1)**
+> DB: PostgreSQL 17 + 확장 `pg_bigm`, `citext` · ORM: Drizzle (`packages/db`)
+
+---
+
+## 1. 공통 규칙
+
+| 항목 | 규칙 |
+|---|---|
+| 테이블·컬럼 이름 | `snake_case`. 테이블은 복수형 |
+| PK | `id uuid` (UUIDv7, 애플리케이션에서 생성). 조인 테이블은 복합 PK |
+| 시각 | `timestamptz`, UTC로 저장. 기본값 `now()` |
+| 공통 컬럼 | `created_at`, 필요하면 `updated_at`(트리거 없이 애플리케이션이 갱신) |
+| 소프트 삭제 | `deleted_at timestamptz NULL`. 조회 쿼리는 기본으로 `deleted_at IS NULL` 조건을 붙인다 |
+| 테넌트 컬럼 | 워크스페이스에 속한 모든 테이블에 `workspace_id`를 둔다. 인덱스는 `workspace_id`를 선두 컬럼으로 한다 (04 §5.5) |
+| Enum | PostgreSQL `enum` 대신 `text + CHECK` 제약을 쓴다. 마이그레이션이 쉽다 |
+| 외래키 | 모두 선언한다. 삭제는 소프트 삭제가 기본이라 `ON DELETE`는 대부분 `RESTRICT`이고, 예외는 표에 따로 적는다 |
+| JSON | 구조가 자주 바뀌는 설정, 본문(`content_json`)만 `jsonb`로 둔다. 검색이나 조인에 쓰는 값은 컬럼으로 뺀다 |
+
+---
+
+## 2. 전체 관계도
+
+```mermaid
+erDiagram
+    users ||--o{ auth_identities : "SSO 연결"
+    users ||--o{ sessions : ""
+    users ||--o{ auth_tokens : "인증/재설정"
+    users ||--o{ push_subscriptions : ""
+    users ||--o{ workspace_members : ""
+
+    workspaces ||--o{ workspace_members : ""
+    workspaces ||--o{ workspace_allowed_domains : ""
+    workspaces ||--o{ workspace_invites : ""
+    workspaces ||--o{ invite_links : ""
+    workspaces ||--o{ workspace_slug_history : ""
+    workspaces ||--|| workspace_event_counters : ""
+    workspaces ||--o{ events : ""
+    workspaces ||--o{ channels : ""
+
+    channels ||--o{ channel_members : ""
+    users ||--o{ channel_members : ""
+    channels ||--o{ messages : ""
+    users ||--o{ messages : "작성"
+
+    messages ||--o{ messages : "스레드 답글 (thread_root_id)"
+    messages ||--o{ reactions : ""
+    messages ||--o{ message_mentions : ""
+    messages ||--o{ files : "첨부"
+    messages ||--o{ thread_followers : "루트 메시지"
+    users ||--o{ thread_followers : ""
+
+    users ||--o{ mention_inbox : "받은 멘션"
+    users ||--o{ activities : "받은 Activity"
+    users ||--o{ drafts : ""
+    users ||--o{ recent_searches : ""
+```
+
+### 2.1 도메인별 테이블 목록
+
+| 도메인 | 테이블 | 대략적인 행 수 (1년, 사용자 2,000명 기준) |
+|---|---|---|
+| 계정 | `users`, `auth_identities`, `sessions`, `auth_tokens`, `push_subscriptions` | 수천 ~ 수만 |
+| 워크스페이스 | `workspaces`, `workspace_members`, `workspace_allowed_domains`, `workspace_invites`, `invite_links`, `workspace_slug_history` | 수십 ~ 수천 |
+| 대화방 | `channels`, `channel_members` | 수천 ~ 수십만 |
+| 메시지 | `messages`, `message_mentions`, `reactions`, `files` | **메시지 약 500만**(1인당 하루 10건 × 250일) |
+| 스레드·알림 | `thread_followers`, `mention_inbox`, `activities` | 수백만 |
+| 개인 | `drafts`, `recent_searches` | 수만 |
+| 실시간 | `workspace_event_counters`, `events` (48시간 보관), `jobs` (작업 아웃박스) | 이벤트 수십만 (상시), jobs는 처리되면 지워져 거의 비어 있다 |
+
+---
+
+## 3. 테이블 정의
+
+### 3.1 계정 / 인증
+
+#### `users`
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | |
+| email | citext | NOT NULL, UNIQUE | 대소문자 구분 없음 |
+| email_verified_at | timestamptz | NULL | AUTH-01 |
+| password_hash | text | NULL | Argon2id. SSO 전용 계정이면 NULL |
+| name | text | NOT NULL, 1~80자 | 실명 |
+| display_name | text | NULL, ≤80자 | 표시 이름. NULL이면 name을 쓴다 |
+| title | text | NULL, ≤100자 | 직함 |
+| timezone | text | NOT NULL, 기본값 `'Asia/Seoul'` | IANA 이름 |
+| locale | text | NOT NULL, 기본값 `'ko'` | UX-07 |
+| avatar_key | text | NULL | 스토리지 키 접두어. 32/72/192px 파일이 있다 |
+| status_emoji | text | NULL | PRES-03 |
+| status_text | text | NULL, ≤100자 | |
+| status_expires_at | timestamptz | NULL | Worker가 만료 처리 |
+| presence_manual | text | NULL, CHECK (`'away'`) | 수동 자리비움 (PRES-01). 실시간 상태는 Redis에 있다 |
+| dnd_until | timestamptz | NULL | 수동 DND (NOTI-05) |
+| dnd_schedule | jsonb | NULL | `{ "mon": ["22:00","08:00"], ... }`. 사용자 시간대 기준 |
+| preferences | jsonb | NOT NULL, 기본값 `'{}'` | 테마, 알림 소리, 미리보기 숨김, 트레이 동작 등 |
+| failed_login_count | int | NOT NULL, 기본값 0 | **사용하지 않음**. AUTH-02 잠금은 Redis `rl:login-email:{sha256(email)}`로 판정한다(§5). 다음 정리 마이그레이션에서 삭제 예정 |
+| locked_until | timestamptz | NULL | **사용하지 않음** (위와 같음) |
+| created_at / updated_at | timestamptz | | |
+
+> 상태 메시지와 DND는 **사용자 단위**(모든 워크스페이스 공통)로 둔다. 알림 설정은 워크스페이스마다 다르므로 `workspace_members`에 둔다.
+
+#### `auth_identities`: SSO 연결 (AUTH-04)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| id | uuid | PK |
+| user_id | uuid | FK → users, ON DELETE CASCADE |
+| provider | text | NOT NULL (`'google'`, `'oidc:{issuer}'`) |
+| subject | text | NOT NULL, IdP의 sub |
+| email | citext | NOT NULL |
+| created_at | timestamptz | |
+- UNIQUE `(provider, subject)`
+
+#### `sessions` (AUTH-02, AUTH-05)
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | JWT의 `sid` |
+| user_id | uuid | FK → users | |
+| family_id | uuid | NOT NULL | Refresh 토큰을 교체해도 바뀌지 않는 계열 ID. 재사용이 감지되면 계열 전체를 폐기 |
+| refresh_token_hash | text | NOT NULL, UNIQUE | SHA-256 |
+| prev_refresh_token_hash | text | NULL | 직전 Refresh 토큰 해시. 여러 탭의 거의 동시 갱신용: 교체 후 30초 안에 직전 토큰이 오면 세션을 폐기하지 않고 Access만 새로 준다(쿠키는 그대로). 30초가 지나면 재사용으로 보고 폐기 (AUTH-02) |
+| rotated_at | timestamptz | NULL | 마지막 Refresh 토큰 교체 시각 (유예 판정 기준) |
+| client_type | text | CHECK (`'web'`,`'desktop'`) | |
+| user_agent | text | | |
+| ip | inet | | 마지막 접속 IP |
+| last_seen_at | timestamptz | NOT NULL | |
+| expires_at | timestamptz | NOT NULL | 30일 |
+| revoked_at | timestamptz | NULL | |
+| revoked_reason | text | NULL | `logout`, `password_reset`, `admin`, `reuse_detected` |
+| created_at | timestamptz | | |
+- INDEX `(user_id) WHERE revoked_at IS NULL`
+
+#### `auth_tokens`: 이메일 인증, 비밀번호 재설정 (AUTH-01, AUTH-03)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| id | uuid | PK |
+| user_id | uuid | FK → users, ON DELETE CASCADE |
+| purpose | text | CHECK (`'verify_email'`, `'reset_password'`) |
+| token_hash | text | UNIQUE |
+| expires_at | timestamptz | NOT NULL |
+| used_at | timestamptz | NULL |
+| created_at | timestamptz | |
+
+#### `push_subscriptions`: Web Push (NOTI-04)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| id | uuid | PK |
+| user_id | uuid | FK → users, ON DELETE CASCADE |
+| session_id | uuid | FK → sessions, ON DELETE CASCADE. 세션이 끝나면 구독도 지운다 |
+| endpoint | text | UNIQUE |
+| p256dh / auth | text | NOT NULL |
+| created_at / last_used_at | timestamptz | |
+
+---
+
+### 3.2 워크스페이스
+
+#### `workspaces`
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | |
+| name | text | NOT NULL, 1~50자 | |
+| slug | citext | NOT NULL, UNIQUE, CHECK `^[a-z0-9-]{3,30}$` | WS-01 |
+| icon_key | text | NULL | |
+| owner_id | uuid | FK → users | 소유자는 1명 (ADM-01) |
+| settings | jsonb | NOT NULL | 아래 참고 |
+| created_at / updated_at | timestamptz | | |
+
+`settings` 기본값:
+```json
+{
+  "whoCanInvite": "members",          // "members" | "admins"     (WS-03)
+  "whoCanCreateChannels": "members",  // "members" | "admins"     (CH-01)
+  "maxFileSizeMb": 100,               //                          (FILE-01)
+  "defaultChannelIds": []             // 새 멤버가 자동으로 들어갈 채널. #general은 항상 포함 (WS-03)
+}
+```
+
+#### `workspace_members`
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| workspace_id | uuid | PK, FK | |
+| user_id | uuid | PK, FK | |
+| role | text | CHECK (`'owner'`,`'admin'`,`'member'`) | |
+| status | text | CHECK (`'active'`,`'deactivated'`,`'left'`) | ADM-02, WS-06 |
+| notify_default | text | CHECK (`'all'`,`'mentions'`,`'none'`), 기본값 `'mentions'` | NOTI-03 전역 설정 |
+| notify_threads | text | CHECK (`'all'`,`'mentions'`), 기본값 `'all'` | |
+| notify_keywords | text[] | 기본값 `'{}'`, 최대 20개 | 키워드 알림 |
+| email_notify | boolean | 기본값 true | NOTI-06 |
+| last_email_notified_at | timestamptz | NULL | 1시간에 1통 제한 |
+| joined_at | timestamptz | NOT NULL | |
+| deactivated_at / deactivated_by | timestamptz / uuid | NULL | |
+| last_active_at | timestamptz | NULL | 관리자 화면 표시용 (ADM-01). 5분 단위로 갱신 |
+- INDEX `(user_id) WHERE status = 'active'`: 내 워크스페이스 목록
+- 소유자와 `role='owner'`의 일관성은 애플리케이션이 보장한다. `workspaces.owner_id`가 원본이다.
+
+#### `workspace_allowed_domains` (WS-04)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| workspace_id | uuid | PK, FK |
+| domain | citext | PK, 예: `company.com` |
+| created_by / created_at | uuid / timestamptz | |
+- INDEX `(domain)`: 가입할 때 참여할 수 있는 워크스페이스를 찾는 데 쓴다
+
+#### `workspace_invites`: 이메일 초대 (WS-03)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| id | uuid | PK |
+| workspace_id | uuid | FK |
+| email | citext | NOT NULL |
+| token_hash | text | UNIQUE |
+| invited_by | uuid | FK → users |
+| expires_at | timestamptz | 7일 |
+| accepted_at / accepted_user_id | timestamptz / uuid | NULL |
+| revoked_at | timestamptz | NULL |
+| created_at | timestamptz | |
+- UNIQUE `(workspace_id, email) WHERE accepted_at IS NULL AND revoked_at IS NULL`: 아직 처리되지 않은 초대는 이메일당 1개만 둔다. 다시 초대하면 기존 초대를 갱신한다.
+
+#### `invite_links` (WS-03)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| id | uuid | PK |
+| workspace_id | uuid | FK |
+| token | text | UNIQUE. URL에 그대로 노출되므로 32바이트 이상의 무작위 값 |
+| created_by | uuid | FK |
+| expires_at | timestamptz | NULL이면 무제한 |
+| max_uses | int | NULL이면 무제한 |
+| use_count | int | 기본값 0 |
+| revoked_at | timestamptz | NULL |
+| created_at | timestamptz | |
+
+#### `workspace_slug_history` (WS-05)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| old_slug | citext | PK |
+| workspace_id | uuid | FK |
+| changed_at | timestamptz | 30일이 지나면 Worker가 삭제 |
+
+---
+
+### 3.3 대화방
+
+#### `channels`
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | |
+| workspace_id | uuid | FK, NOT NULL | |
+| type | text | CHECK (`'public'`,`'private'`,`'dm'`,`'group_dm'`) | |
+| name | text | NULL. 채널이면 필수, DM이면 NULL. CHECK 이름 규칙 (CH-01) | |
+| topic | text | NULL, ≤250자 | |
+| purpose | text | NULL, ≤250자 | |
+| is_general | boolean | 기본값 false | `#general`: 삭제·보관·나가기 불가 |
+| dm_key | text | NULL | DM/그룹 DM 멤버 user_id를 정렬해 이은 값의 SHA-256 (CH-06, CH-07) |
+| created_by | uuid | FK → users | 채널 생성자 권한 판단 (§12 권한 매트릭스) |
+| archived_at / archived_by | timestamptz / uuid | NULL | CH-05 |
+| **last_seq** | bigint | NOT NULL, 기본값 0 | 메시지 순번 카운터. 모든 메시지가 올린다 (04 §5.1) |
+| **last_unread_seq** | bigint | NOT NULL, 기본값 0 | 안 읽음으로 칠 마지막 메시지 seq (04 §5.2) |
+| last_message_at | timestamptz | NULL | 사이드바 최근 활동순 정렬 |
+| member_count | int | NOT NULL, 기본값 0 | 채널 브라우저 표시, `@channel` 확인 대화상자 (MSG-03) |
+| created_at / updated_at | timestamptz | | |
+
+제약 / 인덱스
+- UNIQUE `(workspace_id, name) WHERE type IN ('public','private')`: 채널 이름 중복 금지
+- UNIQUE `(workspace_id, dm_key) WHERE dm_key IS NOT NULL`: 같은 멤버 구성의 DM은 하나만
+- UNIQUE `(workspace_id) WHERE is_general`: 워크스페이스마다 general 채널 1개
+- CHECK `(type IN ('dm','group_dm')) = (dm_key IS NOT NULL)`
+- INDEX `(workspace_id, type, name) WHERE archived_at IS NULL`: 채널 브라우저
+- GIN `name gin_bigm_ops`: 채널 검색, 빠른 전환기
+
+#### `channel_members`
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| channel_id | uuid | PK, FK | |
+| user_id | uuid | PK, FK | |
+| workspace_id | uuid | NOT NULL | 비정규화. 내 채널 목록 조회 |
+| **last_read_seq** | bigint | NOT NULL, 기본값 0 | 읽음 위치 (NOTI-01) |
+| notify | text | CHECK (`'default'`,`'all'`,`'mentions'`,`'none'`), 기본값 `'default'` | 대화방별 알림 설정 (NOTI-03) |
+| muted | boolean | 기본값 false | 사이드바 흐리게 표시 (CH-08) |
+| joined_at | timestamptz | NOT NULL | |
+| left_at | timestamptz | NULL | 소프트 삭제. 다시 들어오면 NULL로 되돌린다 |
+| hidden_at | timestamptz | NULL | DM을 사이드바에서 숨김. 새 메시지가 오면 NULL로 되돌린다 |
+- INDEX `(workspace_id, user_id) WHERE left_at IS NULL`: bootstrap 때 내 대화방 목록
+- INDEX `(channel_id) WHERE left_at IS NULL`: 멤버 목록, 알림 대상 계산
+- 비공개 채널에서 나간 멤버는 `left_at`이 있으므로 접근이 막힌다(CH-04). 검색 권한 계산도 `left_at IS NULL`만 본다(SRCH-06).
+
+---
+
+### 3.4 메시지
+
+#### `messages`
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | UUIDv7 |
+| workspace_id | uuid | NOT NULL | |
+| channel_id | uuid | FK, NOT NULL | |
+| **seq** | bigint | NOT NULL | 대화방 안 순번 (`channels.last_seq`에서 발급) |
+| user_id | uuid | FK, NULL | 시스템 메시지면 NULL |
+| kind | text | CHECK (`'user'`,`'system'`) | |
+| system_type | text | NULL | `member_joined`, `member_left`, `topic_changed`, `renamed`, `archived` 등 (CH-02, CH-04) |
+| system_data | jsonb | NULL | 예: `{ "userIds": [...], "old": "...", "new": "..." }`. 연속된 참여 메시지는 렌더링할 때 묶는다 |
+| client_msg_id | uuid | NULL | 멱등 키 (MSG-01) |
+| thread_root_id | uuid | FK → messages, NULL | NULL이면 루트 메시지 |
+| also_send_to_channel | boolean | 기본값 false | THR-03 |
+| content_json | jsonb | NULL | Tiptap 문서. 렌더링 원본 |
+| content_text | text | NOT NULL, 기본값 `''`, ≤40,000자 | 검색, 미리보기용 일반 텍스트 |
+| has_files | boolean | 기본값 false | `has:file` 검색 (SRCH-02) |
+| has_links | boolean | 기본값 false | `has:link` 검색 |
+| reply_count | int | 기본값 0 | 루트 메시지만 사용 (THR-02). 지워지지 않은 답글 수 — 답글을 지우면 남은 답글로 다시 계산한다 |
+| reply_participant_ids | uuid[] | 기본값 `'{}'`, 최대 5개 | 최근 참여자 (오래된 → 최근 순. 다시 쓴 사람은 맨 뒤로) |
+| last_reply_at | timestamptz | NULL | |
+| last_reply_seq | bigint | NULL | 스레드 안 읽음 판단 (THR-05) |
+| edited_at | timestamptz | NULL | MSG-05 |
+| deleted_at / deleted_by | timestamptz / uuid | NULL | MSG-06. 30일 뒤 본문을 지운다 |
+| created_at | timestamptz | NOT NULL | |
+
+제약 / 인덱스
+| 이름 | 정의 | 용도 |
+|---|---|---|
+| `uq_messages_channel_seq` | UNIQUE `(channel_id, seq)` | 순서 보장, `?around=` 점프 |
+| `uq_messages_client` | UNIQUE `(channel_id, user_id, client_msg_id)` | 중복 전송 방지 (RT-05) |
+| `ix_messages_channel_timeline` | `(channel_id, seq DESC) WHERE thread_root_id IS NULL OR also_send_to_channel` | 채널 본문 무한 스크롤 (MSG-09) |
+| `ix_messages_thread` | `(thread_root_id, seq) WHERE thread_root_id IS NOT NULL` | 스레드 답글 (THR-01) |
+| `ix_messages_author` | `(workspace_id, user_id, created_at DESC)` | `from:@user` 검색 |
+| `ix_messages_search` | GIN `(content_text gin_bigm_ops) WHERE deleted_at IS NULL` | 한글 부분 일치 검색 (SRCH-01) |
+| `ck_thread_flag` | CHECK `NOT also_send_to_channel OR thread_root_id IS NOT NULL` | |
+| `ck_system` | CHECK `(kind = 'system') = (user_id IS NULL)` | |
+
+> **파티셔닝**: 1년 기준 약 500만 행이라 MVP에서는 하지 않는다. 5천만 행이 넘으면 `workspace_id` 해시 파티셔닝이나 `created_at` 범위 파티셔닝을 검토한다.
+
+#### `message_mentions` (MSG-03)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| message_id | uuid | FK → messages, ON DELETE CASCADE |
+| kind | text | CHECK (`'user'`,`'channel'`,`'here'`) |
+| user_id | uuid | NULL. kind=`'user'`일 때 필수 |
+| workspace_id | uuid | 규칙 2. 0004에서 추가(NULL 허용) → 0005에서 기존 행 채움 → NOT NULL은 다음 정리 마이그레이션 |
+| notified_at | timestamptz | NULL. 이 대상에게 알린 시각. **NULL인 행만 알림 대상** — 편집으로 뺐다 다시 넣어도 다시 알리지 않는다 (0007, 기존 행은 0008에서 메시지 시각으로 채움) |
+| removed_at | timestamptz | NULL. 편집으로 문서에서 빠진 멘션. 행은 지우지 않는다(알림 이력 보존). **현재 멘션 = `removed_at IS NULL`** (검색 `@`·필터도 이 조건을 쓴다) |
+- UNIQUE `(message_id, kind, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'))`
+- 대화방 멤버가 아닌(워크스페이스 멤버인) 사람을 멘션해도 저장한다(알림은 보내지 않는다, MSG-03). 워크스페이스 활성 멤버가 아닌 ID는 저장하지 않는다. 메시지당 사람 멘션 100명까지.
+- 편집하면(MSG-05) 이전 멘션과 비교해서 **새로 추가된 멘션에만** 알림을 보낸다.
+
+#### `reactions` (MSG-07)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| message_id | uuid | PK, FK, ON DELETE CASCADE |
+| emoji | text | PK. 단축 이름(`thumbsup`). 피부톤은 `thumbsup::skin-tone-2` 형식 |
+| user_id | uuid | PK, FK |
+| workspace_id | uuid | NOT NULL |
+| created_at | timestamptz | |
+- INDEX `(message_id, emoji, created_at)`: 앞쪽 10명, 누른 사람 목록(누른 순서)
+- 메시지당 이모지 종류 50개 제한은 애플리케이션이 검사한다(메시지 행을 `FOR UPDATE`로 잠가서 경쟁에 안전하게).
+- 메시지 목록을 조회할 때는 `(message_id, emoji)`로 묶어서 `count`, 내가 눌렀는지, 앞쪽 사용자 10명을 함께 가져온다.
+
+#### `files` (FILE-01 ~ 06)
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | |
+| workspace_id | uuid | NOT NULL | |
+| uploader_id | uuid | FK → users | |
+| message_id | uuid | FK → messages, NULL | 메시지에 붙기 전에는 NULL |
+| channel_id | uuid | NULL | 메시지에 붙을 때 채운다. 권한 검사, 파일 목록 |
+| name | text | NOT NULL, ≤255자 | 원래 파일명 |
+| mime_declared | text | | 클라이언트가 알려준 형식 |
+| mime_detected | text | NULL | 서버가 판별한 형식 (FILE-06) |
+| size | bigint | NOT NULL | |
+| storage_key | text | NOT NULL, UNIQUE | `ws/{wid}/files/{fid}/original` |
+| status | text | CHECK (`'pending'`,`'processing'`,`'ready'`,`'failed'`) | |
+| width / height | int | NULL | 이미지 자리를 미리 잡는 데 쓴다 (FILE-02) |
+| thumb_sizes | int[] | 기본값 `'{}'` | 만들어진 썸네일 크기 |
+| preview_kind | text | CHECK (`'image'`,`'pdf'`,`'video'`,`'none'`) | 미리보기 방식 |
+| sort_order | smallint | 기본값 0 | 메시지 안 첨부 순서 |
+| attached_at | timestamptz | NULL | |
+| deleted_at | timestamptz | NULL | 24시간 유예 후 스토리지에서 삭제 |
+| created_at | timestamptz | | |
+- INDEX `(channel_id, created_at DESC) WHERE deleted_at IS NULL AND message_id IS NOT NULL`: 대화방 파일 목록 (FILE-04)
+- INDEX `(created_at) WHERE message_id IS NULL`: 메시지에 붙지 않은 파일 정리
+- GIN `(name gin_bigm_ops)`: 파일명 검색 (SRCH-04)
+
+---
+
+### 3.5 스레드 / 알림
+
+#### `thread_followers` (THR-04, THR-05)
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| thread_root_id | uuid | PK, FK → messages | |
+| user_id | uuid | PK, FK | |
+| workspace_id | uuid | NOT NULL | |
+| following | boolean | 기본값 true | 직접 해제하면 false. 행을 남겨 두어야 다시 자동 팔로우되지 않는다 |
+| last_read_reply_seq | bigint | 기본값 0 | |
+| last_reply_at | timestamptz | NULL | 비정규화. 스레드 목록 최근 활동순 정렬 |
+| updated_at | timestamptz | | |
+- INDEX `(workspace_id, user_id, last_reply_at DESC) WHERE following`: 스레드 모아보기
+- 안 읽은 스레드: `messages.last_reply_seq > thread_followers.last_read_reply_seq`
+
+#### `mention_inbox`: 읽지 않은 멘션 (뱃지 숫자)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| user_id | uuid | PK |
+| message_id | uuid | PK, FK, ON DELETE CASCADE |
+| workspace_id | uuid | NOT NULL |
+| channel_id | uuid | NOT NULL |
+| seq | bigint | NOT NULL. 메시지 seq |
+| thread_root_id | uuid | NULL |
+| created_at | timestamptz | |
+- INDEX `(user_id, workspace_id, channel_id)`: 대화방별 멘션 수
+- 부분 INDEX `(user_id, thread_root_id, seq) WHERE thread_root_id IS NOT NULL`: 스레드 읽음(THR-05)에서 그 스레드의 멘션 삭제
+- 행은 API가 아니라 **Worker**(`notify.message` 작업)가 넣는다. 넣으면 `read_state.updated`로 멘션 수를 알린다
+- 읽음 위치가 앞으로 가면 `DELETE ... WHERE user_id=? AND channel_id=? AND seq <= ? AND thread_root_id IS NULL`
+- DM은 모든 메시지를 멘션처럼 뱃지에 센다. 그래서 DM 메시지도 수신자의 mention_inbox에 넣는다.
+
+#### `activities` (NOTI-02)
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | |
+| workspace_id | uuid | NOT NULL | |
+| user_id | uuid | NOT NULL | 받는 사람 |
+| kind | text | CHECK (`'mention'`,`'channel_mention'`,`'reaction'`,`'thread_reply'`) | |
+| message_id | uuid | FK, ON DELETE CASCADE | |
+| channel_id | uuid | FK → channels, NULL | 메시지의 대화방 (필터·이동·권한 확인을 조인 없이). 0005에서 기존 행 채움, NOT NULL은 다음 정리 마이그레이션 |
+| thread_root_id | uuid | NULL | 답글이면 루트 |
+| actor_id | uuid | NULL | 리액션한 사람(묶음이면 마지막 사람), 답글 작성자, 멘션한 사람 |
+| actor_count | int | NOT NULL, 기본값 1, CHECK ≥ 1 | 리액션 묶음에 들어간 사람 수 |
+| actor_ids | uuid[] | NOT NULL, 기본값 `'{}'`, 최대 10개 | 묶음의 앞쪽 사람들 (표시용) |
+| emoji | text | NULL | |
+| read_at | timestamptz | NULL | |
+| created_at | timestamptz | | |
+- INDEX `(user_id, workspace_id, created_at DESC)`
+- INDEX `(user_id, workspace_id) WHERE read_at IS NULL`: 안 읽은 Activity 수
+- 부분 INDEX `(user_id, message_id, emoji, created_at DESC) WHERE kind = 'reaction'`: 1시간 묶음 대상 찾기
+- 리액션은 같은 메시지와 이모지에 대해 **1시간 안에 생긴 것을 한 행으로 묶어** 갱신한다(`actor_count`+1, `actor_ids`에 추가, `read_at`을 다시 NULL로). 리액션이 몰려도 행이 폭증하지 않는다. 자기 메시지에 단 자기 리액션은 기록하지 않는다.
+- 행은 Worker(`notify.message`, `notify.reaction` 작업)가 넣는다.
+- 90일이 지난 행은 Worker가 삭제한다.
+
+---
+
+### 3.6 개인 데이터
+
+#### `drafts` (MSG-10)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| user_id | uuid | FK |
+| channel_id | uuid | FK |
+| thread_root_id | uuid | NULL. 스레드 입력창의 임시 저장 |
+| workspace_id | uuid | NOT NULL |
+| content_json | jsonb | NOT NULL |
+| updated_at | timestamptz | |
+- UNIQUE `(user_id, channel_id, COALESCE(thread_root_id, '00000000-0000-0000-0000-000000000000'))`
+- INDEX `(user_id, workspace_id, updated_at DESC)`: bootstrap(최근 200개)
+- 메시지를 보내면 그 입력창(대화방 또는 스레드)의 행을 같은 트랜잭션에서 지운다.
+
+#### `recent_searches` (SRCH-05)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| user_id | uuid | PK |
+| workspace_id | uuid | PK |
+| query | text | PK, ≤200자 |
+| searched_at | timestamptz | |
+- 사용자와 워크스페이스마다 최대 10개. 넣을 때 오래된 것부터 지운다.
+
+---
+
+### 3.7 실시간 이벤트
+
+#### `workspace_event_counters`
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| workspace_id | uuid | PK, FK |
+| last_seq | bigint | NOT NULL, 기본값 0 |
+
+- 워크스페이스별로 연속된 seq를 발급한다(ADR-02). **트랜잭션 마지막에** `UPDATE ... RETURNING`으로 실행해서 행 락을 잡는 시간을 줄인다.
+- 행 락은 커밋할 때까지 유지된다. 그래서 seq 순서와 커밋 순서가 항상 같고, 롤백하면 카운터도 함께 되돌아가 구멍이 생기지 않는다. 결과적으로 Gateway가 보는 구멍은 **PUBLISH 유실이나 도착 순서 뒤바뀜** 때문에만 생긴다(04 §7.4).
+- 용량 한계: 워크스페이스의 쓰기가 이 행 하나로 직렬화된다. 사내 규모(워크스페이스당 초당 수십 건)에서는 문제가 없다. 한계에 다다르면 대화방 단위 스트림으로 나눌지 검토한다(§7 R2).
+
+#### `events`: 48시간 보관, 일 단위 파티션
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| workspace_id | uuid | PK | |
+| seq | bigint | PK | |
+| created_at | timestamptz | PK, 파티션 키 | |
+| type | text | NOT NULL | 04 §7.3 이벤트 카탈로그 |
+| audience_kind | text | CHECK (`'workspace'`,`'channel'`,`'user'`) | |
+| audience_id | uuid | NULL | channel_id 또는 user_id |
+| payload | jsonb | NOT NULL | |
+| published_at | timestamptz | NULL | PUBLISH 성공 후 비동기로 기록. Worker가 NULL인 행을 다시 보낸다 |
+```sql
+CREATE TABLE events ( ... , PRIMARY KEY (workspace_id, seq, created_at) )
+  PARTITION BY RANGE (created_at);
+-- Worker가 매일 내일 파티션을 만들고, 3일 전 파티션을 DROP한다
+CREATE INDEX ix_events_unpublished ON events (created_at) WHERE published_at IS NULL;
+```
+- 커서 이후 이벤트를 다시 보내는 쿼리(04 §7.5): `WHERE workspace_id = $1 AND seq > $2 ORDER BY seq LIMIT 10001`. 결과가 10,001건이면 `resync_required`를 보낸다.
+- 개인 이벤트(`read_state.updated`, `draft.updated`)도 해당 워크스페이스 스트림에 기록한다. 이렇게 해야 재연결할 때 함께 복구된다.
+- 워크스페이스에 속하지 않는 이벤트(`session.revoked`)는 기록하지 않고 Redis `user:{id}`로만 보낸다.
+
+---
+
+### 3.8 작업 아웃박스
+
+#### `jobs` (04 §8.7)
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | UUIDv7 |
+| workspace_id | uuid | NOT NULL | |
+| kind | text | CHECK (`'notify.message'`,`'notify.reaction'`,`'mail.invite'`) | |
+| payload | jsonb | NOT NULL | 작업 입력. `mail.invite`는 초대 토큰 원문을 담는다(처리되면 행과 함께 지워진다) |
+| run_at | timestamptz | NOT NULL, 기본값 now() | 실패하면 2^attempts초 뒤로 미룬다 |
+| attempts | int | NOT NULL, 기본값 0 | 5번 실패하면 하루 뒤로 미루고 오류 로그 |
+| last_error | text | NULL | 마지막 오류 요약 (쿼리 본문·params는 넣지 않는다) |
+| dead_at | timestamptz | NULL | 5번 실패해 포기한 작업(0007). 처리기가 건너뛰고, payload의 `token`은 지운다. 부분 INDEX `(run_at) WHERE dead_at IS NULL` (0008) |
+| created_at | timestamptz | | |
+- INDEX `(run_at)`
+- API는 도메인 쓰기와 **같은 트랜잭션**에서 넣는다(커밋되면 반드시 처리된다). Worker는 `SELECT … FOR UPDATE SKIP LOCKED LIMIT 1` → 처리 → 행 삭제 → 이벤트 기록을 한 트랜잭션에서 한다(정확히 한 번 반영).
+
+---
+
+## 4. 주요 쿼리 패턴
+
+### 4.1 메시지 전송 트랜잭션 (MSG-01)
+```sql
+BEGIN;
+-- 1) 멱등성 확인: 이미 있으면 기존 행을 돌려주고 끝낸다
+SELECT * FROM messages WHERE channel_id=$cid AND user_id=$uid AND client_msg_id=$cmid;
+
+-- 2) 순번 발급 (채널 행 락)
+UPDATE channels
+   SET last_seq = last_seq + 1,
+       last_unread_seq = CASE WHEN $counts_unread THEN last_seq + 1 ELSE last_unread_seq END,
+       last_message_at = CASE WHEN $counts_unread THEN now() ELSE last_message_at END
+ WHERE id = $cid AND archived_at IS NULL
+RETURNING last_seq;                                  -- → $seq
+
+-- 3) 메시지, 멘션, 첨부
+INSERT INTO messages (...) VALUES (..., $seq, ...);
+INSERT INTO message_mentions ...;
+UPDATE files SET message_id=$mid, channel_id=$cid, attached_at=now()
+ WHERE id = ANY($fileIds) AND uploader_id=$uid AND message_id IS NULL AND status='ready';
+
+-- 4) 스레드 답글이면 루트 메시지 요약 갱신, 자동 팔로우
+UPDATE messages SET reply_count = reply_count + 1, last_reply_at = now(), last_reply_seq = $seq,
+       reply_participant_ids = (…최근 5명…) WHERE id = $root;
+INSERT INTO thread_followers (...) ON CONFLICT DO NOTHING;   -- 직접 해제한 행(following=false)은 건드리지 않는다
+
+-- 5) 보낸 사람 읽음 위치 갱신
+UPDATE channel_members SET last_read_seq = GREATEST(last_read_seq, $seq) WHERE channel_id=$cid AND user_id=$uid;
+
+-- 6) 이벤트 기록 (마지막에 실행해서 락 보유 시간을 줄인다)
+UPDATE workspace_event_counters SET last_seq = last_seq + 1 WHERE workspace_id=$wid RETURNING last_seq;
+INSERT INTO events (...);   -- message.created (+ thread.updated)
+COMMIT;
+-- 3)~5) 사이에 INSERT INTO jobs (kind='notify.message', payload={messageId, mentions}) — 같은 트랜잭션 (§3.8)
+-- 커밋 후: Redis PUBLISH, LPUSH jobs:wake (mention_inbox, activities는 Worker가 처리)
+```
+`$counts_unread`는 `kind='user' AND (thread_root_id IS NULL OR also_send_to_channel)`일 때 참이다.
+
+### 4.2 bootstrap: 사이드바 (WS-02, CH-08)
+```sql
+SELECT c.id, c.type, c.name, c.last_seq, c.last_unread_seq, c.last_message_at,
+       cm.last_read_seq, cm.notify, cm.muted,
+       (c.last_unread_seq > cm.last_read_seq) AS has_unread,
+       (SELECT count(*) FROM mention_inbox mi
+         WHERE mi.user_id = $uid AND mi.channel_id = c.id) AS mention_count
+  FROM channel_members cm
+  JOIN channels c ON c.id = cm.channel_id
+ WHERE cm.workspace_id = $wid AND cm.user_id = $uid
+   AND cm.left_at IS NULL AND cm.hidden_at IS NULL AND c.archived_at IS NULL;
+```
+> `mention_count`는 상관 서브쿼리 대신 `mention_inbox`를 `GROUP BY channel_id`로 한 번만 집계해서 합친다. 위 쿼리는 이해를 돕기 위한 형태다.
+
+### 4.3 메시지 목록 (MSG-09)
+```sql
+-- 위로 스크롤: ?before=
+SELECT * FROM messages
+ WHERE channel_id = $cid AND seq < $before
+   AND (thread_root_id IS NULL OR also_send_to_channel)
+ ORDER BY seq DESC LIMIT 50;
+-- 점프: ?around= → seq < $s 25개 UNION seq >= $s 25개
+```
+삭제된 메시지는 `deleted_at IS NOT NULL AND reply_count > 0`이면 placeholder로 반환하고, 그 밖에는 응답에서 뺀다(MSG-06). 이 조건 때문에 `deleted_at`은 인덱스 조건이 아니라 결과 필터로 처리한다.
+
+### 4.4 접근 가능한 채널 계산 (ADM-03, SRCH-06)
+```sql
+SELECT id FROM channels
+ WHERE workspace_id = $wid AND type = 'public'
+UNION
+SELECT channel_id FROM channel_members
+ WHERE workspace_id = $wid AND user_id = $uid AND left_at IS NULL;
+```
+결과는 Redis `acl:{wid}:{uid}`에 60초 동안 캐시한다. 멤버십이나 채널 공개 범위가 바뀌면 바로 지운다(04 §8.2).
+
+### 4.5 검색 (SRCH-01, SRCH-02)
+```sql
+SELECT m.id, m.channel_id, m.seq, m.user_id, m.created_at, m.thread_root_id,
+       bigm_similarity(m.content_text, $q) AS score
+  FROM messages m
+ WHERE m.workspace_id = $wid
+   AND m.channel_id = ANY($accessible_ids)          -- 4.4 결과
+   AND m.deleted_at IS NULL
+   AND m.content_text LIKE likequery($q)            -- pg_bigm 인덱스를 탄다
+   -- 수식어: AND m.user_id = $from / AND m.channel_id = $in / AND m.created_at < $before
+   --         AND m.has_files / AND m.has_links / AND m.thread_root_id IS NOT NULL
+ ORDER BY score * exp(-extract(epoch FROM now() - m.created_at) / 7776000) DESC   -- 90일 최신성 감쇠
+ LIMIT 21;                                          -- 20개 + 다음 페이지가 있는지 확인용 1개
+```
+- 검색어를 공백으로 나눠 단어마다 `LIKE`를 AND로 묶는다. `"정확한 문구"`는 따옴표 안 문자열 전체로 `LIKE` 한다.
+- 검색어가 1글자면 bigm 인덱스 효율이 떨어진다. 이때는 최근 90일 범위로 제한하고 "검색어를 2글자 이상 입력하면 더 정확합니다" 안내를 보여준다.
+
+### 4.6 읽음 처리 (NOTI-01)
+```sql
+UPDATE channel_members SET last_read_seq = $seq
+ WHERE channel_id = $cid AND user_id = $uid AND last_read_seq < $seq;   -- 앞으로만 이동
+DELETE FROM mention_inbox
+ WHERE user_id = $uid AND channel_id = $cid AND thread_root_id IS NULL AND seq <= $seq;
+-- + read_state.updated 이벤트 (audience=user)
+```
+"여기부터 안 읽음으로 표시"(`/unread`)는 `last_read_seq`를 직접 지정한다. mention_inbox는 복원하지 않는다. 이 한계는 03에 명시한다.
+
+---
+
+## 5. Redis 키 구조
+
+| 키 | 타입 | TTL | 용도 |
+|---|---|---|---|
+| `ws:{wid}` | Pub/Sub 채널 | – | 워크스페이스 이벤트 (04 §7.4) |
+| `user:{uid}` | Pub/Sub 채널 | – | 개인 이벤트, `session.revoked` |
+| `presence` | Pub/Sub 채널 | – | 값은 userId. 그 사용자 상태가 바뀌었을 수 있다는 신호 → 게이트웨이가 다시 계산해 `presence.watch` 중인 연결에만 보낸다. 프레즌스는 사용자 단위라 워크스페이스별 채널을 쓰지 않는다 |
+| `presence:manual:{uid}` | String `away` | – | PRES-01 수동 자리비움. 원본은 `users.presence_manual` |
+| `eph:{wid}` | Pub/Sub 채널 | – | 기록하지 않는 입력 중 신호(PRES-02). 게이트웨이가 그 대화방 멤버 연결에만 보낸다 |
+| `jobs:wake` | List | – (최대 100개로 자름) | API가 커밋 후 넣어 Worker의 BRPOP을 깨운다. 값은 의미 없다 (작업은 `jobs` 테이블) |
+| `presence:conn:{uid}` | Hash `{connId → json}` | 90초 (heartbeat 때 연장) | 연결별 상태: `clientType`, `state`(active/idle/hidden), `focusWid`, `focusChannelId`, `lastActiveAt`, `seenAt`, `closedAt`. 끊긴 연결은 `closedAt`을 남기고 30초 뒤 지운다(offline 유예) |
+| `revoked:{sid}` | String | 15분 | 폐기된 세션 (04 §8.1) |
+| `ws-ticket:{ticket}` | String → `{uid, sid}` | 30초 | WebSocket 접속 티켓 (GETDEL로 1회만 사용) |
+| `acl:{wid}:{uid}` | Set | 60초 | 접근할 수 있는 채널 ID |
+| `rl:{scope}:{key}` | String (카운터) | 구간 길이 | Rate limit (ADM-04). `SET NX EX` + `INCR`를 MULTI 하나로 |
+| `rl:login-email:{sha256(email)}` | String (카운터) | 15분 (5번째 실패 시점부터 다시 15분) | AUTH-02 로그인 잠금. argon2 검증 **전에** INCR로 판정, 5회 초과 시도는 검증 없이 423. 성공하면 삭제. 계정이 없는 이메일도 같은 규칙 |
+| `bull:*` | BullMQ | – | (M3 이후 검토) 파일 후처리·이메일 다이제스트 등 규모가 큰 큐. M2의 알림·초대 메일은 PG `jobs` 아웃박스(§3.8)로 처리한다 |
+
+---
+
+## 6. 마이그레이션 / 시드
+
+- Drizzle Kit으로 마이그레이션 파일을 만들어 `packages/db/migrations`에 커밋한다. CI에서 빈 DB에 적용하고, 롤백 스크립트를 검증한다.
+- 확장 기능은 첫 마이그레이션에서 켠다: `CREATE EXTENSION IF NOT EXISTS citext; CREATE EXTENSION IF NOT EXISTS pg_bigm;`
+- `pg_bigm` GIN 인덱스, 부분 인덱스, `events` 파티션은 Drizzle 스키마로 표현하기 어려워서 **SQL 마이그레이션 파일로 직접** 작성한다.
+- 운영 DB에 인덱스를 추가할 때는 `CREATE INDEX CONCURRENTLY`를 쓴다(별도 마이그레이션, 트랜잭션 밖에서 실행).
+- 시드(`pnpm db:seed`): 사용자 30명, 워크스페이스 2개, 대화방 24개(채널 14개(워크스페이스별 `#general` 포함, 비공개 3개) + DM 8개(나에게 보내기 포함) + 그룹 DM 2개), 메시지 약 1만 건(스레드, 리액션, 파일 메타데이터, 멘션 포함). 고정 난수라 매번 같은 데이터가 나온다. 부하 테스트용 시드(`pnpm db:seed:load`)는 메시지 100만 건이고 약 5분 걸린다.
+- **구현 결과 (2026-12-08)**: 마이그레이션은 `0000_extensions`(직접) → `0001_init`(Drizzle Kit) → `0002_search_events`(직접: pg_bigm GIN 3개, COALESCE UNIQUE 2개, `events` 파티션, `weave_ensure_event_partitions()`/`weave_drop_old_event_partitions()` 함수). 파티션을 미리 못 만든 경우에 대비해 `events_default` 파티션을 안전망으로 둔다.
+- **검색 성능 기준선** (메시지 100만 건, 로컬 Docker, 캐시가 데워진 상태, 05 §4.5 쿼리 그대로): 흔한 검색어(워크스페이스의 약 5%가 일치) 관련도순 260ms · 최신순 135ms, 드문 검색어 179ms, 결과 없음 14ms. SRCH-01 목표(p95 1초)를 만족한다. 시드 문장 종류가 적어 실제 분포와 다르므로 운영 데이터로 다시 잰다.
+
+---
+
+## 7. 확인 필요 / 리스크
+
+| # | 항목 | 내용 |
+|---|---|---|
+| R1 | pg_bigm을 쓸 수 있는지 | **개발 환경은 해결**: `infra/postgres` 이미지(pg_bigm 1.2)에서 2글자 한글 검색이 GIN 인덱스를 타는 것을 확인했다(2026-12-08, CI에서도 매번 검사). 운영 DB는 04 §15 R2와 같다. 못 쓰면 `ix_messages_search`, 파일명·채널명 인덱스를 `pg_trgm`으로 바꾼다. 다만 pg_trgm은 3글자 단위라 한글 2글자 검색어 효율이 떨어지므로 Meilisearch 전환을 앞당긴다 |
+| R2 | 워크스페이스 이벤트 카운터 경합 | 워크스페이스당 쓰기가 초당 200건을 넘으면 부하 테스트로 확인하고, 대화방 단위 스트림으로 나눌지 검토한다 |
+| R3 | `channels` 행 락 | 활발한 대형 채널(초당 20건 이상)에서 대기 시간을 측정한다. 문제가 되면 seq 발급을 Redis `INCR`로 옮기는 안을 검토한다(구멍이 생겨도 되는 구조로 바꿔야 함) |
+| R4 | "안 읽음으로 표시"와 멘션 뱃지 | 되돌린 구간의 멘션 뱃지는 복원하지 않는다. 03 NOTI-01에 이 동작을 명시한다 |
+| R5 | 삭제된 메시지 본문을 30일 보관하는 것 | 사내 보안 정책(즉시 파기 요구 여부)을 확인한다 (03 §17 Q3) |

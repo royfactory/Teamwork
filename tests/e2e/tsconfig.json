@@ -1,0 +1,10 @@
+{
+  "extends": "@weave/config/tsconfig/node.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["es2023", "dom"],
+    "module": "esnext",
+    "moduleResolution": "bundler"
+  },
+  "include": ["specs", "playwright.config.ts"]
+}

@@ -1,0 +1,81 @@
+# 세아위브 로컬 개발 인프라 — 실제 외부 서비스를 대신하는 로컬 대체재 (02 §5, 04 §11.1)
+# 개발용 계정과 비밀번호만 들어 있다. 운영 값은 절대 넣지 않는다.
+# 호스트 포트는 루트 .env 의 WEAVE_*_PORT 로 바꿀 수 있다 (기본값은 아래 ${...:-기본값}).
+name: sae-a-weave
+
+services:
+  postgres:
+    build:
+      context: ./postgres
+    image: sae-a-weave/postgres:17-bigm
+    environment:
+      POSTGRES_USER: weave
+      POSTGRES_PASSWORD: weave
+      POSTGRES_DB: weave
+    ports: ['${WEAVE_PG_PORT:-5432}:5432']
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U weave -d weave']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4.7-alpine
+    command: ['redis-server', '--appendonly', 'yes'] # 큐 데이터 보존 (04 §11.2)
+    ports: ['${WEAVE_REDIS_PORT:-6379}:6379']
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # S3 호환 스토리지. MinIO는 공식 커뮤니티 이미지 배포가 중단되어 SeaweedFS를 쓴다.
+  storage:
+    image: chrislusf/seaweedfs:4.57
+    command:
+      [
+        'server',
+        '-dir=/data',
+        '-s3',
+        '-s3.port=8333',
+        '-s3.config=/etc/seaweedfs/s3.json',
+        '-ip.bind=0.0.0.0',
+      ]
+    ports:
+      - '${WEAVE_S3_PORT:-8333}:8333' # S3 API
+      - '${WEAVE_S3_UI_PORT:-8888}:8888' # Filer 웹 UI (업로드된 파일 확인)
+    volumes:
+      - storage-data:/data
+      - ./storage/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8888/ || exit 1']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  storage-init: # 개발용 버킷 생성 후 종료
+    image: chrislusf/seaweedfs:4.57
+    depends_on:
+      storage: { condition: service_healthy }
+    entrypoint:
+      ['/bin/sh', '-c', "echo 's3.bucket.create -name weave-dev' | weed shell -master=storage:9333"]
+    restart: 'no'
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - '${WEAVE_SMTP_PORT:-1025}:1025' # SMTP
+      - '${WEAVE_MAIL_UI_PORT:-8025}:8025' # 웹 UI (보낸 메일 확인)
+
+  mock-oauth:
+    image: ghcr.io/navikt/mock-oauth2-server:8.0.0
+    environment:
+      SERVER_PORT: '8080'
+    ports: ['${WEAVE_OIDC_PORT:-9080}:8080'] # issuer: http://localhost:9080/default
+
+volumes:
+  postgres-data:
+  redis-data:
+  storage-data:

@@ -1,0 +1,134 @@
+/*
+ * 세아위브 디자인 토큰 — document/06-design-system.md §2 (v0.2)
+ * 지금은 손으로 관리한다. tokens/build.ts(JSON → CSS 생성)는 디자인 시스템 작업 때 만든다.
+ * 값을 바꾸면 06 §2 표와 contrast.test.ts를 함께 고친다.
+ */
+:root {
+  color-scheme: light;
+  /* primitive — 컴포넌트에서 직접 쓰지 않는다 */
+  --color-blue-50: #ebf4fb;
+  --color-blue-300: #70b4e3;
+  --color-blue-600: #0077c8; /* CI 블루 */
+  --color-blue-700: #005fa0;
+  --color-blue-800: #004878;
+  --color-blue-900: #003459;
+  --color-blue-950: #00243f;
+  --color-blue-bright: #007fff;
+  --color-ink-100: #e4e6ef;
+  --color-ink-300: #a0a5be;
+  --color-ink-400: #8a90ad;
+  --color-ink-500: #62688a;
+  --color-ink-600: #4a5070;
+  --color-ink-900: #181b31;
+  --color-sand-50: #fafaf7;
+  --color-sand-100: #f4f5f0;
+  --color-green-600: #1e9e6a;
+  --color-red-600: #d93a3f;
+  --color-amber-50: #fdf6e3;
+
+  /* semantic — light */
+  --bg-canvas: #ffffff;
+  --bg-subtle: var(--color-sand-100);
+  --bg-muted: var(--color-sand-50);
+  --bg-rail: var(--color-blue-950);
+  --bg-sidebar: var(--color-blue-900);
+  --bg-sidebar-hover: rgba(255, 255, 255, 0.08);
+  --border-sidebar: rgba(255, 255, 255, 0.1);
+  --bg-sidebar-active: var(--color-blue-600);
+  --bg-mention: var(--color-blue-50);
+  --bg-highlight: var(--color-amber-50);
+  /* 06 §5.1 Tooltip: ink-900 배경 + 흰 caption (다크도 같음, 테두리로 구분) */
+  --bg-tooltip: var(--color-ink-900);
+  /* MSG-03 나를 멘션한 메시지: bg.mention + 왼쪽 3px 막대 */
+  --bg-mention-bar: var(--color-blue-600);
+  /* MSG-03 @channel·@here 칩 (amber-50 + #7A5200, 6.42) */
+  --bg-broadcast: var(--color-amber-50);
+  --text-broadcast: #7a5200;
+  /* MSG-07 내가 누른 리액션 칩 테두리 (비텍스트 3:1) */
+  --border-selected: var(--color-blue-600);
+  /* PRES-01 자리 비움: 테두리만 있는 원 (모양으로도 구분) */
+  --status-away: var(--color-ink-400);
+  --text-primary: var(--color-ink-900);
+  --text-secondary: var(--color-ink-600);
+  --text-tertiary: var(--color-ink-500);
+  --text-link: var(--color-blue-700);
+  --text-brand: var(--color-blue-600);
+  --text-on-brand: #ffffff;
+  --text-sidebar: #c9ddee;
+  --text-sidebar-muted: #8fb0cc;
+  --border-default: var(--color-ink-100);
+  /* 입력창 테두리: 비텍스트 3:1 이상 (흰 5.43, subtle 4.96) */
+  --border-strong: var(--color-ink-500);
+  --border-focus: var(--color-blue-bright);
+  --action-primary: var(--color-blue-600);
+  --action-primary-hover: var(--color-blue-700);
+  --action-primary-active: var(--color-blue-800);
+  --action-danger: var(--color-red-600); /* 배경용 (흰 글자 4.54) */
+  --action-danger-hover: #b42d32; /* 흰 글자 6.25 */
+  /* 위험·오류 글자 (canvas 6.25, subtle 5.70, muted 5.97, highlight 5.79) */
+  --text-danger: #b42d32;
+  --status-online: var(--color-green-600);
+  --badge-mention: var(--color-red-600);
+  --badge-count: var(--color-ink-600); /* 06 §5.1 Badge count (흰 글자 7.86) */
+  /* 06 §4.4 그림자 (ink-900 기반). 다크에서는 그림자 대신 테두리·밝은 면으로 층을 나눈다 */
+  --shadow-sm: 0 1px 2px rgba(24, 27, 49, 0.06);
+  --shadow-md: 0 4px 12px rgba(24, 27, 49, 0.1);
+  --shadow-lg: 0 12px 32px rgba(24, 27, 49, 0.16);
+
+  /* 아바타 이니셜 배경 6색 (06 §5.1, 흰 글자 대비 4.84 이상) */
+  --avatar-1: var(--color-ink-500);
+  --avatar-2: var(--color-blue-600);
+  --avatar-3: #2f7570;
+  --avatar-4: #8e5bb8;
+  --avatar-5: #b5502f;
+  --avatar-6: #627525;
+
+  /* 코드블록 구문 강조 (MSG-02, 06 §5.3). 배경은 bg.subtle. 대비는 contrast.test.ts에서 검사 */
+  --code-keyword: #8a3fa0;
+  --code-string: #2d6e2d;
+  --code-number: #a4471c;
+  --code-function: var(--color-blue-700);
+  --code-type: #2f7570;
+  --code-comment: var(--color-ink-500);
+  --font-sans:
+    'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, system-ui,
+    'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  --font-mono: 'JetBrains Mono', D2Coding, ui-monospace, Menlo, Consolas, monospace;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 20px;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-broadcast: #2e2a14;
+  --text-broadcast: #f0c674;
+  --border-selected: var(--color-blue-300);
+  --status-away: var(--color-ink-300);
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --border-strong: var(--color-ink-500);
+  /* canvas 6.08, subtle 5.45, muted 4.95, highlight 4.80 */
+  --text-danger: #ef6b6f;
+  --bg-canvas: #0b1622;
+  --bg-subtle: #102131;
+  --bg-muted: #16293b;
+  --bg-rail: #071019;
+  --bg-sidebar: var(--color-blue-950);
+  --bg-mention: rgba(0, 119, 200, 0.18);
+  --text-primary: #e3eaf2;
+  --text-secondary: #9db0c4;
+  --text-tertiary: #7f94aa;
+  --text-link: var(--color-blue-300);
+  --text-brand: var(--color-blue-300); /* CI 블루 #0077C8은 다크 배경에서 대비 미달 */
+  --border-default: #1f3549;
+  --bg-highlight: #2e2a14; /* 점프 강조·알림 줄 (라이트 amber-50에 대응하는 어두운 amber) */
+  --code-keyword: #d4a6f0;
+  --code-string: #9fd39f;
+  --code-number: #f0a878;
+  --code-function: var(--color-blue-300);
+  --code-type: #7fd1c7;
+  --code-comment: #7f94aa;
+}

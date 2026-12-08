@@ -1,0 +1,7 @@
+{
+  "name": "@weave/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Electron 셸 (DESK-01~06). Electron 의존성은 M4(9주차)에 추가한다."
+}

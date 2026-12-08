@@ -1,0 +1,10 @@
+pnpm-lock.yaml
+dist/
+coverage/
+.turbo/
+document/
+*.md
+packages/db/migrations/
+tests/e2e/test-results/
+tests/e2e/playwright-report/
+apps/web/dist-proxied/

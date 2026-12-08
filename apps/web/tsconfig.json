@@ -1,0 +1,7 @@
+{
+  "extends": "@weave/config/tsconfig/react-app.json",
+  "compilerOptions": {
+    "types": ["vite/client", "@testing-library/jest-dom/vitest"]
+  },
+  "include": ["src", "vite.config.ts", "emoji-map.plugin.ts"]
+}

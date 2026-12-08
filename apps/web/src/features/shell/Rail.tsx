@@ -1,0 +1,136 @@
+import type { WorkspaceDto } from '@weave/shared';
+import { Avatar, IconButton, Menu, WorkspaceRailItem } from '@weave/ui';
+import { LogOut, Plus, Settings } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { t } from '../../i18n';
+import { railSummary, useRail } from '../../stores/rail';
+import { useSession } from '../../stores/session';
+import { useWorkspaces } from '../../stores/workspace';
+import { appPath } from '../../lib/basePath';
+
+const MOD =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+
+/** WS-02 워크스페이스 레일: 전환, 안 읽음 점·멘션 뱃지, 만들기, 설정, 로그아웃 */
+export function Rail({
+  workspaces,
+  activeId,
+  onCreate,
+  onSettings,
+  onLogout,
+  onStatus,
+  onToggleAway,
+}: {
+  workspaces: WorkspaceDto[];
+  activeId: string;
+  onCreate: () => void;
+  onSettings: () => void;
+  onLogout: () => void;
+  /** PRES-03 상태 설정 */
+  onStatus: () => void;
+  /** PRES-01 수동 자리비움 토글 */
+  onToggleAway: () => void;
+}) {
+  const me = useSession((s) => s.me);
+  const away = useWorkspaces((s) => s.byWs[activeId]?.manualAway ?? false);
+  const navigate = useNavigate();
+  const byWs = useWorkspaces((s) => s.byWs);
+  const summaries = useRail((s) => s.summaries);
+  return (
+    <nav
+      aria-label={t('shell.rail')}
+      className="flex w-[68px] shrink-0 flex-col items-center gap-3 bg-rail py-3"
+    >
+      <ul className="flex flex-col items-center gap-3">
+        {workspaces.map((w, i) => {
+          const sum = railSummary(w.id, byWs[w.id], summaries);
+          const parts = [
+            w.name,
+            ...(sum.hasUnread ? [t('shell.railUnread')] : []),
+            ...(sum.mentionCount > 0 ? [t('shell.railMentions', { count: sum.mentionCount })] : []),
+          ];
+          return (
+            <li key={w.id}>
+              <WorkspaceRailItem
+                name={w.name}
+                href={appPath(`/w/${w.id}`)}
+                label={parts.join(', ')}
+                title={
+                  i < 9
+                    ? t('shell.railTitle', { name: w.name, shortcut: `${MOD}${i + 1}` })
+                    : w.name
+                }
+                active={w.id === activeId}
+                hasUnread={sum.hasUnread}
+                mentionCount={sum.mentionCount}
+                mentionLabel={t('shell.railMentions', { count: sum.mentionCount })}
+                iconUrl={w.iconUrl}
+                onNavigate={(e) => {
+                  e.preventDefault();
+                  navigate(`/w/${w.id}`);
+                }}
+              />
+            </li>
+          );
+        })}
+      </ul>
+      <IconButton
+        label={t('shell.addWorkspace')}
+        tone="sidebar"
+        size={32}
+        icon={<Plus size={18} />}
+        onClick={onCreate}
+      />
+      <div className="flex-1" />
+      {me && (
+        <Menu
+          label={t('me.menu')}
+          side="top"
+          align="start"
+          trigger={
+            <button
+              type="button"
+              aria-label={t('me.menuWithState', {
+                state: away ? t('presence.away') : t('presence.online'),
+              })}
+              title={t('me.menu')}
+              className="rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg-on-brand"
+            >
+              <Avatar
+                userId={me.id}
+                name={me.name}
+                src={me.avatarUrl}
+                size={32}
+                presence={away ? 'away' : 'online'}
+                presenceSurface="rail"
+              />
+            </button>
+          }
+          items={[
+            { key: 'status', label: t('status.set'), onSelect: onStatus },
+            {
+              key: 'away',
+              label: away ? t('presence.setAuto') : t('presence.setAway'),
+              onSelect: onToggleAway,
+            },
+          ]}
+        />
+      )}
+      <IconButton
+        label={t('shell.settings')}
+        tone="sidebar"
+        size={32}
+        icon={<Settings size={17} />}
+        onClick={onSettings}
+        aria-haspopup="dialog"
+      />
+      <IconButton
+        label={t('shell.logout')}
+        tone="sidebar"
+        size={32}
+        icon={<LogOut size={16} />}
+        onClick={onLogout}
+      />
+    </nav>
+  );
+}
