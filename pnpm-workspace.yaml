@@ -2,6 +2,7 @@ packages:
   - apps/*
   - packages/*
   - tests/e2e
+  - tools/*
 
 # 버전은 정확히 고정한다 (^, ~ 없이)
 minimumReleaseAgeExclude:
@@ -64,3 +65,14 @@ minimumReleaseAgeExclude:
   - lucide-react@1.89.0
 
 savePrefix: ''
+
+# 의존성 설치 스크립트(postinstall 등)는 허용 목록으로만 실행한다.
+# 아래 패키지는 스크립트 없이도 동작하므로 명시적으로 막는다.
+#  - esbuild: 플랫폼 바이너리는 optionalDependencies로 설치됨
+#  - ssh2, cpu-features: Testcontainers(dockerode)의 선택적 네이티브 가속
+#  - protobufjs: 설치 후 버전 안내 스크립트
+allowBuilds:
+  cpu-features: false
+  esbuild: false
+  protobufjs: false
+  ssh2: false
