@@ -20,6 +20,7 @@
   --color-ink-500: #62688a;
   --color-ink-600: #4a5070;
   --color-ink-900: #181b31;
+  --color-ink-950: #0f1120;
   --color-sand-50: #fafaf7;
   --color-sand-100: #f4f5f0;
   --color-green-600: #1e9e6a;
@@ -39,6 +40,9 @@
   --bg-highlight: var(--color-amber-50);
   /* 06 §5.1 Tooltip: ink-900 배경 + 흰 caption (다크도 같음, 테두리로 구분) */
   --bg-tooltip: var(--color-ink-900);
+  /* FILE-02 라이트박스 배경: ink-950 (92% 불투명으로 쓴다, 다크도 같음) + 흰 글자·아이콘 */
+  --bg-lightbox: var(--color-ink-950);
+  --bg-lightbox-hover: rgba(255, 255, 255, 0.12);
   /* MSG-03 나를 멘션한 메시지: bg.mention + 왼쪽 3px 막대 */
   --bg-mention-bar: var(--color-blue-600);
   /* MSG-03 @channel·@here 칩 (amber-50 + #7A5200, 6.42) */

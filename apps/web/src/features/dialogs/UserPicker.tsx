@@ -1,4 +1,5 @@
 import type { UserDto } from '@weave/shared';
+import { avatarSrc } from '../../lib/avatar';
 import { Avatar, cn, TextField } from '@weave/ui';
 import { Check } from 'lucide-react';
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
@@ -97,7 +98,7 @@ export function UserPicker({
                 on && 'bg-mention',
               )}
             >
-              <Avatar userId={u.id} name={u.name} size={24} />
+              <Avatar userId={u.id} name={u.name} src={avatarSrc(u, 24)} size={24} />
               <span className="font-semibold text-fg">{displayName(u)}</span>
               <span className="truncate text-xs text-fg-muted">{u.title}</span>
               {on && <Check size={14} aria-hidden className="ml-auto text-fg-link" />}

@@ -15,3 +15,17 @@ export const apiPath = (path: string) => `${BASE_PATH}/api/v1${path}`;
 
 export const wsUrl = (query: string) =>
   `${location.origin.replace(/^http/, 'ws')}${BASE_PATH}/ws?${query}`;
+
+// 하위 경로로 실행할 때(BASE_PATH 있음)만: 서버가 준 절대 URL 중 스토리지(Presigned 업로드·다운로드)와
+// API(아바타 서명 URL) 원점을 이 앱의 프록시 경로로 바꾼다. 원점은 빌드할 때 정한다(build:proxied에서만 바꿔 쓴다).
+// 루트(5173)에서는 아무것도 바꾸지 않는다.
+const trim = (s: string) => s.replace(/\/$/, '');
+const S3_ORIGIN = trim(import.meta.env.WEAVE_PUBLIC_S3_ORIGIN ?? 'http://localhost:8333');
+const API_ORIGIN = trim(import.meta.env.WEAVE_PUBLIC_API_ORIGIN ?? 'http://localhost:4000/api/v1');
+
+export function viaBasePath(url: string, base = BASE_PATH): string {
+  if (!base) return url;
+  if (url.startsWith(`${S3_ORIGIN}/`)) return `${base}/s3${url.slice(S3_ORIGIN.length)}`;
+  if (url.startsWith(`${API_ORIGIN}/`)) return `${base}/api/v1${url.slice(API_ORIGIN.length)}`;
+  return url;
+}

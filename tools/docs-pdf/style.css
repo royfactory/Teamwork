@@ -1,0 +1,242 @@
+/* 세아위브 설계서 PDF 스타일 — 06 디자인 시스템 색(CI 블루, Ink)과 Pretendard */
+:root {
+  --ink: #181b31;
+  --ink-2: #4a5070;
+  --ink-3: #62688a;
+  --line: #e4e6ef;
+  --blue: #0077c8;
+  --blue-dark: #005fa0;
+  --blue-50: #ebf4fb;
+  --sand: #f4f5f0;
+  --amber-50: #fdf6e3;
+}
+* {
+  box-sizing: border-box;
+}
+html {
+  font-family: 'Pretendard', 'WenQuanYi Zen Hei', sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.6;
+  color: var(--ink);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+body {
+  margin: 0;
+}
+a {
+  color: var(--blue-dark);
+  text-decoration: none;
+}
+h1,
+h2,
+h3,
+h4 {
+  line-height: 1.3;
+  break-after: avoid;
+}
+h1 {
+  font-size: 22pt;
+  font-weight: 900;
+  color: var(--ink);
+  border-bottom: 3px solid var(--blue);
+  padding-bottom: 6px;
+  margin: 0 0 14px;
+}
+h2 {
+  font-size: 15pt;
+  font-weight: 700;
+  color: var(--blue-dark);
+  margin: 22px 0 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+h3 {
+  font-size: 12pt;
+  font-weight: 700;
+  margin: 16px 0 6px;
+}
+h4 {
+  font-size: 11pt;
+  font-weight: 600;
+  margin: 12px 0 4px;
+}
+p,
+ul,
+ol {
+  margin: 6px 0;
+}
+hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 14px 0;
+}
+code {
+  font-family: 'DejaVu Sans Mono', 'WenQuanYi Zen Hei Mono', monospace;
+  font-size: 8.8pt;
+  background: var(--sand);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+pre {
+  background: var(--sand);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  font-size: 8.3pt;
+  line-height: 1.45;
+  break-inside: avoid;
+}
+pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
+pre.mermaid {
+  background: #fff;
+  text-align: center;
+  white-space: normal;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 8px 0 12px;
+  font-size: 9pt;
+  break-inside: auto;
+}
+thead {
+  display: table-header-group;
+}
+tr {
+  break-inside: avoid;
+}
+th {
+  background: var(--blue-50);
+  color: var(--ink);
+  font-weight: 700;
+  text-align: left;
+}
+th,
+td {
+  border: 1px solid var(--line);
+  padding: 4px 6px;
+  vertical-align: top;
+  /* 짧은 칸(항목명·날짜)이 한 글자씩 세로로 쪼개지지 않게: 열 폭 계산에서 단어 안 줄바꿈을 빼고, 긴 코드만 어디서든 끊는다 */
+  overflow-wrap: break-word;
+}
+td code {
+  overflow-wrap: anywhere;
+}
+blockquote {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 4px solid var(--blue);
+  background: var(--blue-50);
+  color: var(--ink-2);
+}
+blockquote.note {
+  border-left-color: #e8a317;
+  background: var(--amber-50);
+  color: var(--ink);
+}
+blockquote p {
+  margin: 2px 0;
+}
+li.task {
+  list-style: none;
+  margin-left: -18px;
+}
+li.task .box {
+  font-size: 9pt;
+}
+li.task:not(.done) {
+  color: var(--ink-2);
+}
+
+/* 표지 */
+.cover {
+  height: 250mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  break-after: page;
+}
+.cover .brand {
+  font-size: 13pt;
+  font-weight: 700;
+  color: var(--blue);
+  letter-spacing: 0.5px;
+  margin: 0;
+}
+.cover h1 {
+  font-size: 40pt;
+  border: 0;
+  margin: 6px 0 10px;
+}
+.cover .sub {
+  font-size: 14pt;
+  color: var(--ink-2);
+}
+.cover .date {
+  margin-top: 40px;
+  color: var(--ink-3);
+}
+
+/* 진행 현황 */
+.summary {
+  break-after: page;
+}
+.bar {
+  display: inline-block;
+  width: 60%;
+  height: 9px;
+  background: var(--line);
+  border-radius: 5px;
+  vertical-align: middle;
+  overflow: hidden;
+}
+.bar span {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+}
+.pct {
+  margin-left: 8px;
+  font-size: 9pt;
+  color: var(--ink-2);
+}
+.total {
+  font-weight: 700;
+}
+
+/* 목차 */
+.toc {
+  break-after: page;
+}
+.toc ol {
+  list-style: none;
+  padding: 0;
+}
+.toc > ol > li {
+  margin: 10px 0;
+  font-size: 11.5pt;
+  font-weight: 700;
+}
+.toc ul {
+  font-size: 9.5pt;
+  font-weight: 400;
+  columns: 2;
+  margin: 4px 0 0 22px;
+  padding: 0;
+}
+.toc ul li {
+  margin: 1px 0;
+}
+
+/* 장 */
+.chapter {
+  break-before: page;
+}

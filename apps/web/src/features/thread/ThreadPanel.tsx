@@ -13,7 +13,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api } from '../../api/client';
 import { errorText, t } from '../../i18n';
 import { conversationName } from '../../lib/names';
-import { useWorkspaces } from '../../stores/workspace';
+import { draftKey, useWorkspaces } from '../../stores/workspace';
+import { DropOverlay, useFileDrop } from '../files/FileDropZone';
 import { MessageContext } from '../channel/MessageContext';
 import { MessageRow, PendingRow } from '../channel/MessageRow';
 import { handleRowNavigation } from '../channel/rowNavigation';
@@ -139,6 +140,8 @@ export function ThreadPanel({
 
   // 작성기가 없으면(보관·비멤버·삭제된 루트) 제목으로 포커스
   const canReply = isMember && !channel.archivedAt && !!thread?.root && !thread.root.deletedAt;
+  // FILE-01 스레드 패널 전체가 이 스레드 작성기의 드롭 영역
+  const drop = useFileDrop(wid, draftKey(channel.id, rootId), canReply);
   useEffect(() => {
     if (thread && !canReply) heading.current?.focus();
   }, [!!thread, canReply]);
@@ -244,7 +247,8 @@ export function ThreadPanel({
     <MessageContext.Provider value={ctx}>
       <aside
         aria-label={t('thread.title')}
-        className="flex w-[400px] shrink-0 flex-col border-l border-line bg-canvas"
+        className="relative flex w-[400px] shrink-0 flex-col border-l border-line bg-canvas"
+        {...drop.handlers}
         // 패널 안 Esc는 닫기 (편집 취소·자동완성 닫기처럼 이미 처리한 Esc는 건드리지 않는다)
         onKeyDown={(e) => {
           if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
@@ -258,6 +262,7 @@ export function ThreadPanel({
           onClose();
         }}
       >
+        <DropOverlay show={drop.dragging} />
         <p className="sr-only" aria-live="polite" aria-atomic="true">
           {announcement}
         </p>

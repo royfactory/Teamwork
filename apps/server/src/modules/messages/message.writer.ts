@@ -1,11 +1,12 @@
-import { channelMembers, channels, drafts, messages, threadFollowers } from '@weave/db';
-import type { Doc, DocMentions } from '@weave/shared';
+import { channelMembers, channels, drafts, files, messages, threadFollowers } from '@weave/db';
+import type { Doc, DocMentions, FileDto } from '@weave/shared';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { Tx } from '../../common/db/tx.js';
 import { DomainError } from '../../common/errors/domain-error.js';
 import type { EventBuffer } from '../../realtime/publisher/publisher.js';
 import { syncMentions } from './mentions.js';
+import { toFileDto } from '../files/file.repo.js';
 import { toMessageDto, type MessageRow } from './message.mapper.js';
 
 export type SystemType =
@@ -36,6 +37,8 @@ type UserMessage = Base & {
   threadRootId?: string | null | undefined;
   /** THR-03 */
   alsoSendToChannel?: boolean | undefined;
+  /** FILE-01 붙일 내 파일 (업로드 완료, 미첨부). 하나라도 못 붙이면 FILE_NOT_ATTACHABLE로 전체를 되돌린다 */
+  fileIds?: string[] | undefined;
 };
 type SystemMessage = Base & {
   kind: 'system';
@@ -129,6 +132,7 @@ export async function writeMessage(
             contentJson: input.contentJson,
             contentText: input.contentText,
             hasLinks: input.hasLinks,
+            hasFiles: (input.fileIds?.length ?? 0) > 0,
           }
         : {
             id: uuidv7(),
@@ -145,6 +149,7 @@ export async function writeMessage(
     .returning();
   if (!row) throw new Error('message insert failed');
 
+  let attachedFiles: FileDto[] = [];
   if (input.kind === 'user') {
     const sameMember = and(
       eq(channelMembers.workspaceId, input.wid),
@@ -161,6 +166,7 @@ export async function writeMessage(
         .where(sameMember);
     else await tx.update(channelMembers).set({ hiddenAt: null }).where(sameMember);
 
+    attachedFiles = await attachFiles(tx, input, row);
     const toNotify = await syncMentions(tx, input.wid, row.id, input.mentions);
     if (rootId) await updateThreadOnReply(tx, events, input, row, input.mentions);
     await clearDraft(tx, events, input.wid, input.userId, input.channelId, rootId);
@@ -174,9 +180,47 @@ export async function writeMessage(
     input.wid,
     'message.created',
     { kind: 'channel', channelId: input.channelId },
-    { message: toMessageDto(row) },
+    {
+      message: { ...toMessageDto(row), ...(attachedFiles.length ? { files: attachedFiles } : {}) },
+    },
   );
   return row;
+}
+
+/** FILE-01 업로드한 사람의, 업로드가 끝났고(processing·ready) 아직 어디에도 안 붙은 첨부만 붙인다. 순서는 fileIds 순 */
+async function attachFiles(tx: Tx, input: UserMessage, row: MessageRow): Promise<FileDto[]> {
+  const ids = input.fileIds ?? [];
+  if (ids.length === 0) return [];
+  const attached = await tx
+    .update(files)
+    .set({
+      messageId: row.id,
+      channelId: input.channelId,
+      attachedAt: new Date(),
+      sortOrder: sql`array_position(ARRAY[${sql.join(
+        ids.map((id) => sql`${id}`),
+        sql`, `,
+      )}]::uuid[], ${files.id})`,
+    })
+    .where(
+      and(
+        eq(files.workspaceId, input.wid),
+        inArray(files.id, ids),
+        eq(files.uploaderId, input.userId),
+        eq(files.purpose, 'attachment'),
+        isNull(files.messageId),
+        isNull(files.deletedAt),
+        inArray(files.status, ['processing', 'ready']),
+      ),
+    )
+    .returning();
+  if (attached.length !== ids.length) {
+    const ok = new Set(attached.map((f) => f.id));
+    throw new DomainError('FILE_NOT_ATTACHABLE', '붙일 수 없는 파일이 있습니다', {
+      fileIds: ids.filter((id) => !ok.has(id)),
+    });
+  }
+  return attached.sort((a, b) => a.sortOrder - b.sortOrder).map(toFileDto);
 }
 
 /** THR-02 루트 요약 갱신 + THR-04 자동 팔로우 (05 §4.1 4단계) */

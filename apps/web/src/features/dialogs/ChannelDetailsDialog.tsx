@@ -1,6 +1,18 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { avatarSrc } from '../../lib/avatar';
 import type { ChannelDto, ChannelMemberDto } from '@weave/shared';
-import { Avatar, Button, Dialog, Switch, TextField } from '@weave/ui';
+import {
+  Avatar,
+  Button,
+  Dialog,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  TextField,
+} from '@weave/ui';
+import { ChannelFiles } from '../files/ChannelFiles';
 import { Lock } from 'lucide-react';
 import { useState } from 'react';
 import { updateChannelPrefs } from '../../api/channelPrefs';
@@ -126,198 +138,221 @@ export function ChannelDetailsDialog({
       closeLabel={t('common.close')}
       size="md"
     >
-      <div className="flex flex-col gap-4">
-        {message && (
-          <p
-            role={message.ok ? 'status' : 'alert'}
-            className={`rounded-md px-3 py-2 text-sm ${message.ok ? 'bg-mention text-fg' : 'bg-highlight text-fg'}`}
-          >
-            {message.text}
-          </p>
-        )}
-        {isMember && !channel.archivedAt && (
-          <>
-            {canManage && !channel.isGeneral && (
-              <TextField
-                label={t('dialog.details.name')}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
+      <Tabs defaultValue="about">
+        <TabsList label={t('dialog.details.tabs')}>
+          <TabsTrigger value="about">{t('dialog.details.about')}</TabsTrigger>
+          <TabsTrigger value="files">{t('dialog.details.files')}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="files">
+          <ChannelFiles wid={wid} channelId={channel.id} onNavigate={() => onOpenChange(false)} />
+        </TabsContent>
+        <TabsContent value="about">
+          <div className="flex flex-col gap-4">
+            {message && (
+              <p
+                role={message.ok ? 'status' : 'alert'}
+                className={`rounded-md px-3 py-2 text-sm ${message.ok ? 'bg-mention text-fg' : 'bg-highlight text-fg'}`}
+              >
+                {message.text}
+              </p>
             )}
-            <TextField
-              label={t('dialog.details.topic')}
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              maxLength={250}
-            />
-            <TextField
-              label={t('dialog.details.purpose')}
-              value={purpose}
-              onChange={(e) => setPurpose(e.target.value)}
-              maxLength={250}
-            />
-            <div className="flex justify-end">
-              <Button onClick={save}>{t('common.save')}</Button>
-            </div>
-          </>
-        )}
-        {isMember && (
-          <Switch
-            label={t('dialog.details.mute')}
-            description={t('dialog.details.muteHint')}
-            checked={muted}
-            onCheckedChange={(v) =>
-              void updateChannelPrefs(wid, channel.id, { muted: v }).catch((e) =>
-                setMessage({ ok: false, text: errorText(e) }),
-              )
-            }
-          />
-        )}
-        <section aria-labelledby="members-title">
-          <div className="flex items-center justify-between">
-            <h3 id="members-title" className="text-sm font-bold text-fg">
-              {t('dialog.details.members')} ({memberIds.length})
-            </h3>
             {isMember && !channel.archivedAt && (
-              <Button size="sm" variant="secondary" onClick={() => setAdding(adding ? null : [])}>
-                {t('dialog.details.addMember')}
-              </Button>
+              <>
+                {canManage && !channel.isGeneral && (
+                  <TextField
+                    label={t('dialog.details.name')}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                )}
+                <TextField
+                  label={t('dialog.details.topic')}
+                  value={topic}
+                  onChange={(e) => setTopic(e.target.value)}
+                  maxLength={250}
+                />
+                <TextField
+                  label={t('dialog.details.purpose')}
+                  value={purpose}
+                  onChange={(e) => setPurpose(e.target.value)}
+                  maxLength={250}
+                />
+                <div className="flex justify-end">
+                  <Button onClick={save}>{t('common.save')}</Button>
+                </div>
+              </>
             )}
-          </div>
-          {adding && (
-            <div className="mt-2 rounded-lg border border-line p-3">
-              <UserPicker
-                users={Object.values(ws.users)}
-                selected={adding}
-                exclude={memberIds}
-                label={t('dialog.details.addMemberSearch')}
-                onToggle={(id) =>
-                  setAdding((s) => (s!.includes(id) ? s!.filter((x) => x !== id) : [...s!, id]))
+            {isMember && (
+              <Switch
+                label={t('dialog.details.mute')}
+                description={t('dialog.details.muteHint')}
+                checked={muted}
+                onCheckedChange={(v) =>
+                  void updateChannelPrefs(wid, channel.id, { muted: v }).catch((e) =>
+                    setMessage({ ok: false, text: errorText(e) }),
+                  )
                 }
               />
-              <div className="mt-2 flex justify-end">
-                <Button
-                  size="sm"
-                  disabled={adding.length === 0}
-                  onClick={() =>
-                    run(() =>
-                      api('POST', `/workspaces/${wid}/channels/${channel.id}/members`, {
-                        userIds: adding,
-                      }),
-                    ).then(() => setAdding(null))
-                  }
-                >
-                  {t('dialog.details.addMember')}
-                </Button>
-              </div>
-            </div>
-          )}
-          {memberIds.length > 0 && (
-            <TextField
-              className="mt-2"
-              type="search"
-              label={t('dialog.details.memberSearch')}
-              value={memberQuery}
-              onChange={(e) => setMemberQuery(e.target.value)}
-            />
-          )}
-          {term && shownMembers.length === 0 && (
-            <p className="py-2 text-sm text-fg-muted">{t('dialog.details.memberEmpty')}</p>
-          )}
-          <ul className="mt-2 max-h-60 overflow-y-auto" aria-labelledby="members-title">
-            {shownMembers.map((id) => (
-              <li key={id} className="flex items-center gap-2 py-1">
-                <Avatar userId={id} name={ws.users[id]?.name ?? '?'} size={24} />
-                <span className="flex-1 text-sm text-fg">
-                  {displayName(ws.users[id])}
-                  {/* PRES-03 멤버 목록에도 상태 이모지 (마우스를 올리면 문구) */}
-                  {ws.users[id]?.statusEmoji && (
-                    <span className="ml-1" title={ws.users[id]!.statusText ?? undefined}>
-                      {emojiChar(ws.users[id]!.statusEmoji!) ?? `:${ws.users[id]!.statusEmoji}:`}
-                    </span>
-                  )}
-                </span>
-                {canManage && id !== me && !channel.isGeneral && (
+            )}
+            <section aria-labelledby="members-title">
+              <div className="flex items-center justify-between">
+                <h3 id="members-title" className="text-sm font-bold text-fg">
+                  {t('dialog.details.members')} ({memberIds.length})
+                </h3>
+                {isMember && !channel.archivedAt && (
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="secondary"
+                    onClick={() => setAdding(adding ? null : [])}
+                  >
+                    {t('dialog.details.addMember')}
+                  </Button>
+                )}
+              </div>
+              {adding && (
+                <div className="mt-2 rounded-lg border border-line p-3">
+                  <UserPicker
+                    users={Object.values(ws.users)}
+                    selected={adding}
+                    exclude={memberIds}
+                    label={t('dialog.details.addMemberSearch')}
+                    onToggle={(id) =>
+                      setAdding((s) => (s!.includes(id) ? s!.filter((x) => x !== id) : [...s!, id]))
+                    }
+                  />
+                  <div className="mt-2 flex justify-end">
+                    <Button
+                      size="sm"
+                      disabled={adding.length === 0}
+                      onClick={() =>
+                        run(() =>
+                          api('POST', `/workspaces/${wid}/channels/${channel.id}/members`, {
+                            userIds: adding,
+                          }),
+                        ).then(() => setAdding(null))
+                      }
+                    >
+                      {t('dialog.details.addMember')}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {memberIds.length > 0 && (
+                <TextField
+                  className="mt-2"
+                  type="search"
+                  label={t('dialog.details.memberSearch')}
+                  value={memberQuery}
+                  onChange={(e) => setMemberQuery(e.target.value)}
+                />
+              )}
+              {term && shownMembers.length === 0 && (
+                <p className="py-2 text-sm text-fg-muted">{t('dialog.details.memberEmpty')}</p>
+              )}
+              <ul className="mt-2 max-h-60 overflow-y-auto" aria-labelledby="members-title">
+                {shownMembers.map((id) => (
+                  <li key={id} className="flex items-center gap-2 py-1">
+                    <Avatar
+                      userId={id}
+                      name={ws.users[id]?.name ?? '?'}
+                      src={avatarSrc(ws.users[id], 24)}
+                      size={24}
+                    />
+                    <span className="flex-1 text-sm text-fg">
+                      {displayName(ws.users[id])}
+                      {/* PRES-03 멤버 목록에도 상태 이모지 (마우스를 올리면 문구) */}
+                      {ws.users[id]?.statusEmoji && (
+                        <span className="ml-1" title={ws.users[id]!.statusText ?? undefined}>
+                          {emojiChar(ws.users[id]!.statusEmoji!) ??
+                            `:${ws.users[id]!.statusEmoji}:`}
+                        </span>
+                      )}
+                    </span>
+                    {canManage && id !== me && !channel.isGeneral && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          setConfirm({
+                            title: t('dialog.details.removeTitle', {
+                              name: displayName(ws.users[id]),
+                            }),
+                            body: t('dialog.details.removeBody'),
+                            action: t('dialog.details.remove'),
+                            run: () =>
+                              run(() =>
+                                api(
+                                  'DELETE',
+                                  `/workspaces/${wid}/channels/${channel.id}/members/${id}`,
+                                ),
+                              ),
+                          })
+                        }
+                      >
+                        {t('dialog.details.remove')}
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+            {!channel.isGeneral && (
+              <div className="flex justify-between gap-2 border-t border-line pt-4">
+                {isMember && !channel.archivedAt ? (
+                  <Button
+                    variant="secondary"
                     onClick={() =>
                       setConfirm({
-                        title: t('dialog.details.removeTitle', { name: displayName(ws.users[id]) }),
-                        body: t('dialog.details.removeBody'),
-                        action: t('dialog.details.remove'),
-                        run: () =>
-                          run(() =>
-                            api(
-                              'DELETE',
-                              `/workspaces/${wid}/channels/${channel.id}/members/${id}`,
-                            ),
-                          ),
+                        title: t('dialog.details.leaveTitle', { name: channel.name ?? '' }),
+                        body: t('dialog.details.leaveBody'),
+                        action: t('dialog.details.leave'),
+                        run: leave,
                       })
                     }
                   >
-                    {t('dialog.details.remove')}
+                    {t('dialog.details.leave')}
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                {canMakePrivate && (
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      setConfirm({
+                        title: t('dialog.details.makePrivateTitle', { name: channel.name ?? '' }),
+                        body: t('dialog.details.makePrivateBody'),
+                        action: t('dialog.details.makePrivate'),
+                        run: makePrivate,
+                      })
+                    }
+                  >
+                    <Lock size={14} aria-hidden /> {t('dialog.details.makePrivate')}
                   </Button>
                 )}
-              </li>
-            ))}
-          </ul>
-        </section>
-        {!channel.isGeneral && (
-          <div className="flex justify-between gap-2 border-t border-line pt-4">
-            {isMember && !channel.archivedAt ? (
-              <Button
-                variant="secondary"
-                onClick={() =>
-                  setConfirm({
-                    title: t('dialog.details.leaveTitle', { name: channel.name ?? '' }),
-                    body: t('dialog.details.leaveBody'),
-                    action: t('dialog.details.leave'),
-                    run: leave,
-                  })
-                }
-              >
-                {t('dialog.details.leave')}
-              </Button>
-            ) : (
-              <span />
-            )}
-            {canMakePrivate && (
-              <Button
-                variant="secondary"
-                onClick={() =>
-                  setConfirm({
-                    title: t('dialog.details.makePrivateTitle', { name: channel.name ?? '' }),
-                    body: t('dialog.details.makePrivateBody'),
-                    action: t('dialog.details.makePrivate'),
-                    run: makePrivate,
-                  })
-                }
-              >
-                <Lock size={14} aria-hidden /> {t('dialog.details.makePrivate')}
-              </Button>
-            )}
-            {canManage && !channel.archivedAt && (
-              <Button
-                variant="danger"
-                onClick={() =>
-                  setConfirm({
-                    title: t('dialog.details.archiveTitle', { name: channel.name ?? '' }),
-                    body: t('dialog.details.archiveBody'),
-                    action: t('dialog.details.archive'),
-                    run: () => archive(true),
-                  })
-                }
-              >
-                {t('dialog.details.archive')}
-              </Button>
-            )}
-            {admin && channel.archivedAt && (
-              <Button onClick={() => archive(false)}>{t('dialog.details.unarchive')}</Button>
+                {canManage && !channel.archivedAt && (
+                  <Button
+                    variant="danger"
+                    onClick={() =>
+                      setConfirm({
+                        title: t('dialog.details.archiveTitle', { name: channel.name ?? '' }),
+                        body: t('dialog.details.archiveBody'),
+                        action: t('dialog.details.archive'),
+                        run: () => archive(true),
+                      })
+                    }
+                  >
+                    {t('dialog.details.archive')}
+                  </Button>
+                )}
+                {admin && channel.archivedAt && (
+                  <Button onClick={() => archive(false)}>{t('dialog.details.unarchive')}</Button>
+                )}
+              </div>
             )}
           </div>
-        )}
-      </div>
+        </TabsContent>
+      </Tabs>
       <Dialog
         open={!!confirm}
         onOpenChange={(o) => !o && setConfirm(null)}

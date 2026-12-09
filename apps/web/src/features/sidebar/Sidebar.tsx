@@ -13,8 +13,9 @@ import {
   Users,
 } from 'lucide-react';
 import { emojiChar } from '../../lib/emoji';
-import { draftKey } from '../../stores/workspace';
-import { useWatchPresence } from '../presence/ProfileCard';
+import { draftKey, useWorkspaces } from '../../stores/workspace';
+import { useDisplayPresence } from '../presence/ProfileCard';
+import { avatarSrc } from '../../lib/avatar';
 import { useMemo } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { t } from '../../i18n';
@@ -22,6 +23,7 @@ import { conversationName } from '../../lib/names';
 import { useSidebarPrefs, type SidebarSort } from '../../stores/sidebarPrefs';
 import type { WorkspaceState } from '../../stores/workspace';
 import { appPath } from '../../lib/basePath';
+import { NotifyBanner } from '../notifications/NotifyBanner';
 
 type Entry = { c: SidebarChannelDto; label: string };
 
@@ -120,6 +122,7 @@ export function Sidebar({
         />
       </header>
       <div className="flex-1 overflow-y-auto px-2 py-3">
+        <NotifyBanner />
         {/* THR-05 스레드, NOTI-02 Activity: 안 읽음이면 굵게 + 수 */}
         <ul className="mb-3">
           <li>
@@ -213,7 +216,7 @@ export function Sidebar({
                       c.type === 'group_dm' ? (
                         <Users size={14} />
                       ) : (
-                        <DmAvatar userId={other} name={label} />
+                        <DmAvatar wid={ws.wid} userId={other} name={label} />
                       )
                     }
                     statusEmoji={
@@ -246,12 +249,14 @@ export function Sidebar({
 }
 
 /** CH-08 DM 상대의 프레즌스 점 (PRES-01: 보이는 동안 구독) */
-function DmAvatar({ userId, name }: { userId: string; name: string }) {
-  const presence = useWatchPresence(userId);
+function DmAvatar({ wid, userId, name }: { wid: string; userId: string; name: string }) {
+  const presence = useDisplayPresence(wid, userId);
+  const user = useWorkspaces((s) => s.byWs[wid]?.users[userId]);
   return (
     <Avatar
       userId={userId}
       name={name}
+      src={avatarSrc(user, 20)}
       size={20}
       presence={presence}
       // 링크 이름이 상태에 따라 바뀌지 않게 점은 시각 정보로만 둔다 (상태는 프로필 카드에서 읽는다)

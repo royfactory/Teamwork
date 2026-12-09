@@ -1,4 +1,5 @@
 import type { ChannelDto, QuickSwitchResponse } from '@weave/shared';
+import { avatarSrc } from '../../lib/avatar';
 import { Avatar, cn, Dialog } from '@weave/ui';
 import { Hash, Lock, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
@@ -211,7 +212,12 @@ export function QuickSwitcher({
                         aria-hidden
                       >
                         {e.kind === 'user' ? (
-                          <Avatar userId={e.id} name={e.label} size={20} />
+                          <Avatar
+                            userId={e.id}
+                            name={e.label}
+                            src={avatarSrc(ws.users[e.id], 20)}
+                            size={20}
+                          />
                         ) : e.channel.type === 'private' ? (
                           <Lock size={14} />
                         ) : e.channel.type === 'public' ? (

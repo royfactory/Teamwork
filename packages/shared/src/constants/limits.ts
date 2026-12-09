@@ -33,12 +33,21 @@ export const LIMITS = {
   /** WS-01 */ workspaceNameMaxLength: 50,
   /** FILE-01 기본값. 워크스페이스 설정으로 바꿀 수 있다 */ fileMaxSizeMbDefault: 100,
   /** FILE-01 */ filesPerMessage: 10,
+  /** FILE-01 05 files.name */ fileNameMaxLength: 255,
+  /** FILE-04 대화방 파일 목록 한 페이지 */ channelFilesPageSize: 30,
+  /** FILE-02/03 서명 URL을 한 번에 받을 수 있는 수 */ fileUrlsBatchMax: 100,
   /** AUTH-06 */ avatarMaxSizeMb: 5,
   /** PRES-03 */ statusTextMaxLength: 100,
   /** NOTI-03 */ notifyKeywordsMax: 20,
   /** NOTI-01 */ badgeCountCap: 99,
   /** SRCH-01 */ searchPageSize: 20,
   /** SRCH-05 */ recentSearchesMax: 10,
+  /** SRCH-01 검색어 길이 (05 recent_searches.query) */ searchQueryMaxLength: 200,
+  /** SRCH-01 검색어에 넣을 수 있는 단어·"문구" 수 (합쳐서) */ searchTermsMax: 10,
+  /** SRCH-02 from: 사람 수, in: 대화방 수 (각각) */ searchModifierTargetsMax: 10,
+  /** NOTI-04 알림 본문 미리보기 */ notificationPreviewMaxLength: 100,
+  /** NOTI-03 키워드 하나의 길이 */ notifyKeywordMaxLength: 50,
+  /** NOTI-04 사용자당 Web Push 구독 수 (기기·브라우저마다 하나) */ pushSubscriptionsPerUser: 20,
 } as const;
 
 export const TIMINGS = {
@@ -54,6 +63,15 @@ export const TIMINGS = {
   /** 04 §7.1 */ realtimeTicketTtlMs: 30_000,
   /** NOTI-06 */ emailNotifyDelayMs: 15 * 60_000,
   /** WS-03 이메일 초대 링크 유효 기간 */ inviteEmailTtlMs: 7 * 24 * 60 * 60_000,
+  /** FILE-01 Presigned 업로드 URL 유효 기간 (04 §8.3) */ uploadUrlTtlMs: 15 * 60_000,
+  /** FILE-03 다운로드 서명 URL 유효 기간 */ downloadUrlTtlMs: 5 * 60_000,
+  /** FILE-02 썸네일 서명 URL 유효 기간 (브라우저 캐시를 위해 재사용) */ thumbUrlTtlMs: 60 * 60_000,
+  /** AUTH-06 아바타 서명 URL 유효 기간 (bootstrap·user.updated로 새로 받는다) */ avatarUrlTtlMs:
+    24 * 60 * 60_000,
+  /** FILE-01 메시지에 붙지 않은 업로드를 정리하기까지 */ unattachedFileTtlMs: 24 * 60 * 60_000,
+  /** FILE-05 삭제한 파일을 스토리지에서 지우기까지 유예 */ deletedFileGraceMs: 24 * 60 * 60_000,
+  /** SRCH-06 작성·편집·삭제가 검색에 반영되기까지 (목표) */ searchIndexDelayMs: 5_000,
+  /** NOTI-06 같은 사용자에게 이메일 알림은 이 간격에 한 통 */ emailNotifyIntervalMs: 60 * 60_000,
   /** MSG-10 임시 저장 PUT 디바운스 (클라이언트) */ draftSaveDebounceMs: 1_000,
 } as const;
 
@@ -89,3 +107,31 @@ export const STATUS_DURATIONS = [
   'custom',
 ] as const;
 export type StatusDuration = (typeof STATUS_DURATIONS)[number];
+
+/** FILE-02 썸네일 크기(긴 변, px). 05 files.thumb_sizes */
+export const THUMB_SIZES = [360, 720, 1440] as const;
+export type ThumbSize = (typeof THUMB_SIZES)[number];
+
+/** AUTH-06 아바타 크기(정사각형, px) */
+export const AVATAR_SIZES = [32, 72, 192] as const;
+export type AvatarSize = (typeof AVATAR_SIZES)[number];
+
+/** FILE-02 썸네일을 만드는 이미지 형식, AUTH-06 아바타로 받는 형식 */
+export const IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
+
+/** FILE-06 인라인으로 보여주지 않고 항상 첨부(다운로드)로 내려보내는 형식 */
+export const ATTACHMENT_ONLY_MIME_TYPES = [
+  'image/svg+xml',
+  'text/html',
+  'application/xhtml+xml',
+  'text/xml',
+  'application/xml',
+] as const;
+
+/** NOTI-05 방해금지 선택지 (UI). custom이면 사용자가 시각을 고른다. 끝 시각은 클라이언트가 사용자 시간대로 계산해 보낸다 */
+export const DND_PRESETS = ['30m', '1h', '2h', 'tomorrow', 'custom'] as const;
+export type DndPreset = (typeof DND_PRESETS)[number];
+
+/** NOTI-05 요일 키 (05 users.dnd_schedule) */
+export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+export type Weekday = (typeof WEEKDAYS)[number];

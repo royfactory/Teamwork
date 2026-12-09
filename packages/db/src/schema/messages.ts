@@ -124,12 +124,15 @@ export const reactions = pgTable(
 
 export const FILE_STATUSES = ['pending', 'processing', 'ready', 'failed'] as const;
 export const FILE_PREVIEW_KINDS = ['image', 'pdf', 'video', 'none'] as const;
+/** FILE-01 메시지 첨부 / AUTH-06 아바타 원본 */
+export const FILE_PURPOSES = ['attachment', 'avatar'] as const;
 
 export const files = pgTable(
   'files',
   {
     id: id(),
-    workspaceId: uuid().notNull(),
+    /** 아바타 원본(purpose=avatar)은 사용자 단위라 NULL. 그 밖에는 필수 (files_workspace_purpose) */
+    workspaceId: uuid(),
     uploaderId: uuid()
       .notNull()
       .references(() => users.id),
@@ -149,8 +152,13 @@ export const files = pgTable(
       .default(sql`'{}'::int[]`),
     previewKind: text().$type<(typeof FILE_PREVIEW_KINDS)[number]>().notNull().default('none'),
     sortOrder: smallint().notNull().default(0),
+    /** attachment(메시지 첨부) | avatar(아바타 원본, 미첨부 정리 대상이 아니다) */
+    purpose: text().$type<(typeof FILE_PURPOSES)[number]>().notNull().default('attachment'),
+    /** FILE-06 인라인 미리보기 금지 (SVG·HTML·확장자와 다른 실행 파일). 항상 attachment로 내려보낸다 */
+    attachmentOnly: boolean().notNull().default(false),
     attachedAt: tstz(),
     deletedAt: tstz(),
+    deletedBy: uuid().references(() => users.id),
     createdAt: createdAt(),
   },
   (t) => [
@@ -161,6 +169,8 @@ export const files = pgTable(
       .on(t.createdAt)
       .where(sql`${t.messageId} IS NULL`),
     check('files_status', sql.raw(`status IN (${oneOf(FILE_STATUSES)})`)),
+    check('files_purpose', sql.raw(`purpose IN (${oneOf(FILE_PURPOSES)})`)),
+    check('files_workspace_purpose', sql`(${t.workspaceId} IS NULL) = (${t.purpose} = 'avatar')`),
     check('files_preview_kind', sql.raw(`preview_kind IN (${oneOf(FILE_PREVIEW_KINDS)})`)),
     check('files_name_len', sql`char_length(${t.name}) BETWEEN 1 AND 255`),
     check('files_size', sql`${t.size} >= 0`),

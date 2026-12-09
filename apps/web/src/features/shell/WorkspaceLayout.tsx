@@ -1,6 +1,7 @@
 import type { ReadAllResponse } from '@weave/shared';
-import { Button, Spinner } from '@weave/ui';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Banner, Button, Spinner } from '@weave/ui';
+import { RefreshCw, WifiOff } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useNavigate, useParams } from 'react-router';
 import { api, setSession } from '../../api/client';
 import { t } from '../../i18n';
@@ -12,6 +13,9 @@ import { flush } from '../channel/sendQueue';
 import { setManualAway, useFocusReporter } from '../presence/useFocusReporter';
 import { Sidebar } from '../sidebar/Sidebar';
 import { Rail } from './Rail';
+import { SearchBar, type SearchBarHandle } from '../search/SearchBar';
+import { useNotificationsBoot } from '../notifications/useNotificationsBoot';
+import { preventWindowFileDrop } from '../../lib/windowFileDrop';
 import { useBootstrap, useMyWorkspaces, useResync, useSummaryRefresh } from './useWorkspaceData';
 
 // 대화상자는 열 때 불러온다 (초기 번들 줄이기)
@@ -36,6 +40,9 @@ const QuickSwitcher = lazy(() =>
 const StatusDialog = lazy(() =>
   import('../presence/StatusDialog').then((m) => ({ default: m.StatusDialog })),
 );
+const DndDialog = lazy(() =>
+  import('../notifications/DndDialog').then((m) => ({ default: m.DndDialog })),
+);
 const SettingsDialog = lazy(() =>
   import('../settings/SettingsDialog').then((m) => ({ default: m.SettingsDialog })),
 );
@@ -49,7 +56,14 @@ type DialogName =
   | 'invite'
   | 'switcher'
   | 'status'
+  | 'dnd'
+  | 'notifySettings'
   | null;
+
+const IS_DESKTOP = typeof window !== 'undefined' && !!window.weaveDesktop;
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+/** aria-keyshortcuts 형식 */
+const SEARCH_SHORTCUT = `${IS_MAC ? 'Meta' : 'Control'}+${IS_DESKTOP ? '' : 'Shift+'}F`;
 
 /** 열려 있는 대화상자가 있으면 전역 단축키를 쓰지 않는다 (Esc는 대화상자를 닫는 데 쓴다) */
 const dialogOpen = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]');
@@ -68,6 +82,9 @@ export function WorkspaceLayout() {
   const [status, setStatus] = useState<string | null>(null);
   // PRES-01 활동 상태·보고 있는 대화방 보고
   useFocusReporter(wid, cid);
+  // NOTI-04 알림 클릭 이동·권한 변화·Web Push 구독
+  useNotificationsBoot();
+  const searchRef = useRef<SearchBarHandle>(null);
 
   useEffect(() => {
     // RT-05 다시 연결되면(또는 브라우저가 온라인이 되면) 전송 대기열을 순서대로 보낸다
@@ -76,10 +93,13 @@ export function WorkspaceLayout() {
       onOpen: () => void flush(),
       onSummaryStale: refreshSummary,
     });
+    // FILE-01 드롭 영역 밖에 파일을 놓아도 브라우저가 파일을 열지 않게
+    const stopDrop = preventWindowFileDrop();
     const online = () => void flush();
     window.addEventListener('online', online);
     return () => {
       window.removeEventListener('online', online);
+      stopDrop();
       realtime.stop();
     };
   }, []);
@@ -88,6 +108,12 @@ export function WorkspaceLayout() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return;
+      // SRCH-01 검색창: 데스크톱은 Ctrl/Cmd+F, 웹은 브라우저 찾기와 겹치지 않게 Ctrl/Cmd+Shift+F
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && (e.shiftKey || IS_DESKTOP)) {
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
       // SRCH-03 Ctrl/Cmd+K 빠른 전환기
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && wid) {
         e.preventDefault();
@@ -156,6 +182,8 @@ export function WorkspaceLayout() {
   if (!ws || !workspaces.data) return <FullSpinner />;
 
   const logout = async () => {
+    // NOTI-04 이 브라우저의 푸시 구독도 해제한다 (서버는 세션에 묶인 구독을 지운다)
+    await import('../notifications/push').then((m) => m.disablePush());
     await api('POST', '/auth/logout').catch(() => {});
     realtime.stop();
     setSession(null);
@@ -167,25 +195,40 @@ export function WorkspaceLayout() {
 
   return (
     <div className="flex h-full flex-col">
-      {socket.status === 'displaced' && (
-        <div
-          role="alert"
-          className="flex items-center justify-center gap-3 bg-rail px-4 py-1 text-center text-xs text-fg-on-brand"
-        >
-          {t('shell.connectionTaken')}
-          <Button size="sm" variant="secondary" onClick={() => realtime.reconnectManually()}>
-            {t('shell.reconnect')}
-          </Button>
-        </div>
-      )}
-      {socket.everOpened && socket.status === 'reconnecting' && (
-        <div role="status" className="bg-rail px-4 py-1 text-center text-xs text-fg-on-brand">
-          {t('shell.reconnecting')}
-        </div>
-      )}
+      {/* RT-04 연결 상태: 06 §5.1 Banner offline 변형. 영역은 늘 두고 내용만 바꾼다(낭독) */}
+      <div role="alert">
+        {socket.status === 'displaced' && (
+          <Banner
+            variant="offline"
+            icon={<WifiOff size={14} />}
+            className="rounded-none px-4 py-1 text-xs"
+            actions={
+              <Button size="sm" variant="secondary" onClick={() => realtime.reconnectManually()}>
+                {t('shell.reconnect')}
+              </Button>
+            }
+          >
+            {t('shell.connectionTaken')}
+          </Banner>
+        )}
+      </div>
+      <div role="status">
+        {socket.everOpened && socket.status === 'reconnecting' && (
+          <Banner
+            variant="offline"
+            icon={<RefreshCw size={14} />}
+            className="rounded-none px-4 py-1 text-xs"
+          >
+            {t('shell.reconnecting')}
+          </Banner>
+        )}
+      </div>
       <p role="status" className="sr-only">
         {status}
       </p>
+      <div className="flex h-10 shrink-0 items-center justify-center bg-rail px-3">
+        <SearchBar ref={searchRef} wid={wid} shortcut={SEARCH_SHORTCUT} />
+      </div>
       <div className="flex min-h-0 flex-1">
         <Rail
           workspaces={workspaces.data}
@@ -195,6 +238,11 @@ export function WorkspaceLayout() {
           onLogout={logout}
           onStatus={() => setDialog('status')}
           onToggleAway={() => void setManualAway(wid, !ws.manualAway).catch(() => {})}
+          onDnd={() => setDialog('dnd')}
+          onResumeNotifications={() =>
+            void import('../notifications/dnd').then((m) => m.clearDnd()).catch(() => {})
+          }
+          onNotificationSettings={() => setDialog('notifySettings')}
         />
         <Sidebar
           ws={ws}
@@ -216,7 +264,22 @@ export function WorkspaceLayout() {
         {dialog === 'browse' && <BrowseChannelsDialog {...dialogProps('browse')} wid={wid} />}
         {dialog === 'dm' && <NewDmDialog {...dialogProps('dm')} ws={ws} />}
         {dialog === 'workspace' && <CreateWorkspaceDialog {...dialogProps('workspace')} />}
-        {dialog === 'settings' && <SettingsDialog {...dialogProps('settings')} />}
+        {dialog === 'dnd' && <DndDialog {...dialogProps('dnd')} />}
+        {dialog === 'notifySettings' && (
+          <SettingsDialog
+            {...dialogProps('notifySettings')}
+            wid={wid}
+            workspaceName={ws.workspace.name}
+            initialTab="notifications"
+          />
+        )}
+        {dialog === 'settings' && (
+          <SettingsDialog
+            {...dialogProps('settings')}
+            wid={wid}
+            workspaceName={ws.workspace.name}
+          />
+        )}
         {dialog === 'invite' && <InviteDialog {...dialogProps('invite')} wid={wid} />}
         {dialog === 'switcher' && <QuickSwitcher {...dialogProps('switcher')} wid={wid} />}
         {dialog === 'status' && <StatusDialog {...dialogProps('status')} />}

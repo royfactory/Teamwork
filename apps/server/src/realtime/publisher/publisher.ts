@@ -25,9 +25,12 @@ export interface RecordedEvent extends PendingEvent {
 }
 
 export interface PendingJob {
-  wid: string;
+  /** 사용자 단위 작업(avatar.process)은 null */
+  wid: string | null;
   kind: JobKind;
   payload: object;
+  /** 이 시각 이후에 처리 (NOTI-06 15분 지연). 없으면 바로 */
+  runAt?: Date;
 }
 
 /**
@@ -41,8 +44,8 @@ export class EventBuffer {
     this.pending.push({ wid, type, audience, data });
   }
   /** 커밋 후 Worker가 처리할 작업 (알림 대상 계산, 메일 발송 …). API 응답 경로 밖에서 돈다 */
-  job(wid: string, kind: JobKind, payload: object) {
-    this.jobs.push({ wid, kind, payload });
+  job(wid: string | null, kind: JobKind, payload: object, opts: { runAt?: Date } = {}) {
+    this.jobs.push({ wid, kind, payload, ...(opts.runAt ? { runAt: opts.runAt } : {}) });
   }
 }
 
@@ -84,11 +87,14 @@ export class Publisher {
     const { result, recorded } = await this.db.transaction(async (tx) => {
       const result = await fn(tx, buffer);
       if (buffer.jobs.length > 0)
-        await tx
-          .insert(jobsTable)
-          .values(
-            buffer.jobs.map((j) => ({ workspaceId: j.wid, kind: j.kind, payload: j.payload })),
-          );
+        await tx.insert(jobsTable).values(
+          buffer.jobs.map((j) => ({
+            workspaceId: j.wid,
+            kind: j.kind,
+            payload: j.payload,
+            ...(j.runAt ? { runAt: j.runAt } : {}),
+          })),
+        );
       const recorded = await this.record(tx, buffer.pending);
       return { result, recorded };
     });

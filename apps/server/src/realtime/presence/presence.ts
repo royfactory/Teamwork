@@ -13,6 +13,8 @@ export interface ConnPresence {
   lastActiveAt: number;
   /** 게이트웨이가 마지막으로 살아 있다고 확인한 시각 (heartbeat마다) */
   seenAt: number;
+  /** NOTI-04 이 연결의 OS 알림 권한 (focus 프레임). granted인 연결에만 알림을 보낸다 */
+  notifyPermission?: 'granted' | 'denied' | 'default';
   /** 연결된 시각 (사용자당 동시 연결 상한을 넘으면 가장 오래된 것부터 끊는다) */
   connectedAt?: number;
   /** 연결이 끊긴 시각. 30초 유예 동안은 끊기기 전 상태로 계산한다 */
@@ -105,6 +107,25 @@ export async function liveConnections(
       const c = JSON.parse(raw) as ConnPresence;
       return c.closedAt === undefined && now - c.seenAt < PRESENCE_CONN_TTL_SEC * 1000
         ? [{ connId, connectedAt: c.connectedAt ?? c.seenAt }]
+        : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** 살아 있는 연결 항목 전체 (NOTI-04 알림을 띄울 한 곳 고르기) */
+export async function liveConnectionEntries(
+  redis: Redis,
+  uid: string,
+  now = Date.now(),
+): Promise<Array<{ connId: string; entry: ConnPresence }>> {
+  const hash = await redis.hgetall(presenceConnKey(uid));
+  return Object.entries(hash).flatMap(([connId, raw]) => {
+    try {
+      const entry = JSON.parse(raw) as ConnPresence;
+      return entry.closedAt === undefined && now - entry.seenAt < PRESENCE_CONN_TTL_SEC * 1000
+        ? [{ connId, entry }]
         : [];
     } catch {
       return [];

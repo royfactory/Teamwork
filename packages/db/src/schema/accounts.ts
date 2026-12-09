@@ -27,6 +27,8 @@ export const users = pgTable(
     timezone: text().notNull().default('Asia/Seoul'),
     locale: text().notNull().default('ko'),
     avatarKey: text(),
+    /** AUTH-06 아바타를 바꿀 때마다 1씩 (스토리지 키·캐시 무효화) */
+    avatarVersion: integer().notNull().default(0),
     statusEmoji: text(),
     statusText: text(),
     statusExpiresAt: tstz(),
@@ -143,6 +145,10 @@ export const pushSubscriptions = pgTable('push_subscriptions', {
   endpoint: text().notNull().unique(),
   p256dh: text().notNull(),
   auth: text().notNull(),
+  /** NOTI-04 어느 브라우저인지 (설정 화면 표시용) */
+  userAgent: text(),
+  /** 연속 발송 실패 수. 410/404(gone)면 바로 지우고, 그 밖의 실패가 쌓이면 지운다 */
+  failureCount: integer().notNull().default(0),
   createdAt: createdAt(),
   lastUsedAt: tstz(),
 });

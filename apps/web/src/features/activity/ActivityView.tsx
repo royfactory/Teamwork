@@ -11,7 +11,7 @@ import { useNavigate, useParams } from 'react-router';
 import { api } from '../../api/client';
 import { errorText, t } from '../../i18n';
 import { emojiChar } from '../../lib/emoji';
-import { dayLabel, timeLabel } from '../../lib/format';
+import { whenLabel } from '../../lib/format';
 import { conversationName, displayName } from '../../lib/names';
 import { useSession } from '../../stores/session';
 import { useWorkspaces } from '../../stores/workspace';
@@ -136,7 +136,7 @@ export function ActivityView() {
                       }
                       title={activityTitle(a, name)}
                       preview={a.message.deletedAt ? t('message.deleted') : a.message.contentText}
-                      meta={`${c ? `${c.type === 'public' || c.type === 'private' ? '#' : ''}${conversationName(c, ws.users, ws.me.userId)} · ` : ''}${dayLabel(a.createdAt, tz)} ${timeLabel(a.createdAt, tz)}`}
+                      meta={`${c ? `${c.type === 'public' || c.type === 'private' ? '#' : ''}${conversationName(c, ws.users, ws.me.userId)} · ` : ''}${whenLabel(a.createdAt, tz)}`}
                       unread={!a.readAt}
                       unreadLabel={t('activity.unread')}
                       onOpen={() => open(a)}

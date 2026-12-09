@@ -1,5 +1,12 @@
 import type { Editor } from '@weave/editor';
-import type { ChannelDto, ChannelMemberDto, Doc, MessageDto, ReadStateDto } from '@weave/shared';
+import type {
+  ChannelDto,
+  ChannelMemberDto,
+  Doc,
+  MessageDto,
+  ReadStateDto,
+  UserDto,
+} from '@weave/shared';
 import {
   Button,
   DateDivider,
@@ -9,7 +16,7 @@ import {
   NewMessagesDivider,
   Spinner,
 } from '@weave/ui';
-import { BellOff, Hash, Info, Lock, MoreVertical, Users } from 'lucide-react';
+import { BellOff, Hash, Info, Lock, Moon, MoreVertical, Users } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { updateChannelPrefs } from '../../api/channelPrefs';
@@ -17,7 +24,8 @@ import { useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../api/client';
 import { qk } from '../shell/useWorkspaceData';
 import { errorText, t } from '../../i18n';
-import { dayLabel } from '../../lib/format';
+import { dayLabel, timeLabel } from '../../lib/format';
+import { useInDnd } from '../presence/ProfileCard';
 import { rememberLocation } from '../../lib/lastLocation';
 import { conversationName, displayName } from '../../lib/names';
 import { readTarget } from '../../lib/readTarget';
@@ -25,13 +33,14 @@ import { rememberVisit } from '../../lib/quickSwitch';
 import { buildTimeline } from '../../lib/timeline';
 import { inTimeline } from '../../stores/messages';
 import { useSession } from '../../stores/session';
-import { useWorkspaces } from '../../stores/workspace';
+import { draftKey, useWorkspaces } from '../../stores/workspace';
 import { MessageList, type ListItem, type MessageListHandle } from './MessageList';
 import { JoinedRow, MessageRow, PendingRow } from './MessageRow';
 import { MessageContext } from './MessageContext';
 import { useChannelMessages } from './useChannelMessages';
 import { useMessageCtxValue } from './useMessageCtxValue';
 import { useSend } from './useSend';
+import { DropOverlay, useFileDrop } from '../files/FileDropZone';
 import { appUrl } from '../../lib/basePath';
 
 // 작성기(Tiptap·ProseMirror)는 따로 불러온다: 메시지 목록이 먼저 그려진다
@@ -387,6 +396,8 @@ function ChannelBody({
   const isSelfDm = isDm && (channel.dmUserIds ?? []).every((u) => u === me);
   const muted = !!side?.muted;
   const isAdmin = ws.me.role !== 'member';
+  // FILE-01 대화방 화면 전체가 드롭 영역 (이 대화방 작성기로 올린다)
+  const drop = useFileDrop(wid, draftKey(cid, null), isMember && !archived);
 
   const renderItem = (it: ListItem) => {
     switch (it.kind) {
@@ -467,9 +478,11 @@ function ChannelBody({
       <div className="flex min-h-0 min-w-0 flex-1">
         <section
           aria-label={name}
-          className="flex min-h-0 min-w-0 flex-1 flex-col"
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col"
           onKeyDown={onKeyDown}
+          {...drop.handlers}
         >
+          <DropOverlay show={drop.dragging} />
           <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
             <span className="text-fg-muted">
               {channel.type === 'private' ? (
@@ -521,8 +534,20 @@ function ChannelBody({
                         setNotice(errorText(e)),
                       ),
                   },
+                  'separator' as const,
+                  // NOTI-03 대화방별 알림: 기본값(워크스페이스 설정) / 모든 메시지 / 멘션만 / 끄기
+                  ...(['default', 'all', 'mentions', 'none'] as const).map((n) => ({
+                    key: `notify-${n}`,
+                    label: t(`channel.notify.${n}`),
+                    checked: (side?.notify ?? 'default') === n,
+                    onSelect: () =>
+                      void updateChannelPrefs(wid, cid, { notify: n }).catch((e) =>
+                        setNotice(errorText(e)),
+                      ),
+                  })),
                   ...(isDm && !isSelfDm && !archived
                     ? [
+                        'separator' as const,
                         {
                           key: 'add',
                           label: t('channel.addPeople'),
@@ -638,27 +663,35 @@ function ChannelBody({
                 </Button>
               </div>
             ) : (
-              <Suspense fallback={<ComposerPlaceholder />}>
-                <ComposerBox
-                  ariaLabel={t('composer.label')}
-                  placeholder={
-                    isDm
-                      ? t('composer.placeholderDm', { name })
-                      : t('composer.placeholder', { name })
-                  }
-                  editorRef={setComposer}
-                  wid={wid}
-                  channel={channel}
-                  memberIds={memberIds}
-                  onSend={(doc) => {
-                    send(doc);
-                    setAutoReadPaused(false);
-                    setInfo(null);
-                    jumpToLatest();
-                  }}
-                  onArrowUpEmpty={editLast}
-                />
-              </Suspense>
+              <>
+                {otherDmUser && !isSelfDm && channel.type === 'dm' && (
+                  <DmDndNotice
+                    user={otherDmUser}
+                    timeZone={ws.users[me]?.timezone ?? 'Asia/Seoul'}
+                  />
+                )}
+                <Suspense fallback={<ComposerPlaceholder />}>
+                  <ComposerBox
+                    ariaLabel={t('composer.label')}
+                    placeholder={
+                      isDm
+                        ? t('composer.placeholderDm', { name })
+                        : t('composer.placeholder', { name })
+                    }
+                    editorRef={setComposer}
+                    wid={wid}
+                    channel={channel}
+                    memberIds={memberIds}
+                    onSend={(doc, o) => {
+                      send(doc, o);
+                      setAutoReadPaused(false);
+                      setInfo(null);
+                      jumpToLatest();
+                    }}
+                    onArrowUpEmpty={editLast}
+                  />
+                </Suspense>
+              </>
             )}
           </footer>
 
@@ -740,5 +773,17 @@ function CenterSpinner() {
     <div className="flex flex-1 items-center justify-center p-8 text-fg-muted">
       <Spinner size={20} label={t('common.loading')} />
     </div>
+  );
+}
+
+/** NOTI-05 DM 상대가 방해금지 중이면 작성기 위에 알린다 (보낼 수는 있다, 알림만 가지 않는다) */
+function DmDndNotice({ user, timeZone }: { user: UserDto; timeZone: string }) {
+  const dnd = useInDnd(user);
+  if (!dnd || !user.dndUntil) return null;
+  return (
+    <p className="mb-2 flex items-center gap-2 rounded-md bg-subtle px-3 py-1.5 text-xs text-fg-muted">
+      <Moon size={12} aria-hidden />
+      {t('dnd.dmNotice', { name: displayName(user), time: timeLabel(user.dndUntil, timeZone) })}
+    </p>
   );
 }

@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { api } from '../../api/client';
 import { realtime } from '../../realtime/socket';
 import { useWorkspaces } from '../../stores/workspace';
+import { viewing } from '../../lib/viewing';
 
 export type FocusState = 'active' | 'idle' | 'hidden';
 
@@ -16,6 +17,7 @@ export function focusState(o: { hidden: boolean; lastInputAt: number; now: numbe
 export function useFocusReporter(wid: string | undefined, channelId: string | undefined) {
   const last = useRef(Date.now());
   useEffect(() => {
+    viewing.channelId = channelId ?? null;
     const report = () =>
       realtime.sendFocus(
         focusState({

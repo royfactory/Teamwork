@@ -2,6 +2,8 @@
 // - 빌드 결과(dist-proxied, base = WEAVE_PUBLIC_BASE_PATH)를 서빙하고, SPA 경로는 index.html로 돌려준다
 // - /api → API 서버, /ws → 게이트웨이로 넘긴다 (WebSocket 업그레이드 포함)
 // - Refresh 쿠키의 Path(/api/v1/auth)를 기준 경로가 붙은 주소에 맞게 바꾼다
+// - /s3 → 스토리지(Presigned 업로드·다운로드). 웹이 서명 URL의 스토리지 원점을 `{기준 경로}/s3`로 바꿔 보낸다.
+//   내부 주소 기준으로 서명을 검증한 뒤 그대로 넘긴다 (s3-proxy.mjs)
 // 프록시가 앞부분을 떼고 넘기든(/assets/…) 그대로 넘기든(/code/ports/5180/assets/…) 둘 다 처리한다.
 // 사용: pnpm --filter @weave/web serve:proxied   (운영용 아님)
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
@@ -9,6 +11,7 @@ import { createServer, request } from 'node:http';
 import { connect } from 'node:net';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createS3Relay } from './s3-proxy.mjs';
 
 const DIST_DIR = fileURLToPath(new URL('../dist-proxied', import.meta.url));
 // 기준 경로는 빌드 결과(index.html의 스크립트 경로)에서 읽는다 — 빌드와 실행의 값이 어긋나지 않게
@@ -25,6 +28,27 @@ const PORT = Number(process.env.WEAVE_PROXIED_PORT ?? 5180);
 const API = Number(process.env.WEAVE_API_PORT ?? 4000);
 const GATEWAY = Number(process.env.WEAVE_GATEWAY_PORT ?? 4001);
 const DIST = DIST_DIR;
+
+// 저장소 루트 .env (이미 환경 변수에 있으면 그것을 쓴다)
+const env = { ...process.env };
+try {
+  const text = readFileSync(fileURLToPath(new URL('../../../.env', import.meta.url)), 'utf8');
+  for (const line of text.split('\n')) {
+    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+    if (m && env[m[1]] === undefined) env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+} catch {
+  // .env가 없으면 환경 변수만 쓴다
+}
+const S3_MOUNT = '/s3';
+// 서버가 서명에 쓰는 스토리지 주소 (공개 주소를 따로 정했으면 그것)
+const s3Relay = createS3Relay({
+  endpoint: env.WEAVE_S3_PUBLIC_ENDPOINT ?? env.WEAVE_S3_ENDPOINT ?? 'http://localhost:8333',
+  accessKey: env.WEAVE_S3_ACCESS_KEY ?? '',
+  secretKey: env.WEAVE_S3_SECRET_KEY ?? '',
+  region: env.WEAVE_S3_REGION ?? 'us-east-1',
+  mount: S3_MOUNT,
+});
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -85,6 +109,7 @@ function serveStatic(req, res) {
 const server = createServer((req, res) => {
   req.url = strip(req.url ?? '/');
   if (req.url.startsWith('/api/')) return proxyHttp(req, res, API);
+  if (req.url.startsWith(`${S3_MOUNT}/`)) return s3Relay(req, res);
   return serveStatic(req, res);
 });
 
@@ -113,6 +138,7 @@ server.on('upgrade', (req, socket, head) => {
 
 server.listen(PORT, '127.0.0.1', () =>
   console.log(
-    `weave proxied: http://127.0.0.1:${PORT} (base ${BASE}) → api :${API}, ws :${GATEWAY}`,
+    `weave proxied: http://127.0.0.1:${PORT} (base ${BASE}) → api :${API}, ws :${GATEWAY}` +
+      `, s3 ${S3_MOUNT} → ${env.WEAVE_S3_PUBLIC_ENDPOINT ?? env.WEAVE_S3_ENDPOINT ?? 'http://localhost:8333'}`,
   ),
 );

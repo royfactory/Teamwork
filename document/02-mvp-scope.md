@@ -1,7 +1,7 @@
 # MVP 범위 확정
 
 > 기준 문서: [01-slack-benchmark.md](./01-slack-benchmark.md)
-> 작성일: 2026-12-08 · 상태: **확정 (v1.0)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 · 상태: **확정 (v1.1)**
 
 ---
 
@@ -154,10 +154,12 @@
 | 파일 스토리지 | `StorageProvider` | SeaweedFS S3 (Docker) | AWS S3 / 사내 스토리지 |
 | 이메일 발송 | `MailProvider` | Mailpit (로컬 SMTP 수신) | SES / 사내 SMTP |
 | SSO | `AuthProvider` | Mock OAuth 서버 | Microsoft Entra ID |
-| 검색 엔진 | `SearchProvider` | PostgreSQL FTS | Meilisearch / OpenSearch (규모에 따라) |
+| 검색 엔진 | `SearchProvider` (아직 분리 전, 04 §8.4) | PostgreSQL + `pg_bigm` | Meilisearch / OpenSearch (규모에 따라) |
 | 푸시 알림 | `PushProvider` | Web Push (로컬 VAPID 키) | 운영 VAPID / FCM |
 | 데스크톱 자동 업데이트 | 업데이트 피드 URL | 로컬 정적 서버 | 사내 배포 서버 / GitHub Releases |
 | 실시간 Pub/Sub | `PubSub` | Redis (Docker) | 운영 Redis 클러스터 |
+
+> 📝 **보정(2026-12-09)**: 검색 엔진의 개발 대체재를 "PostgreSQL FTS"에서 `pg_bigm`으로 고쳤다. 한글 2글자 부분 일치를 위해 처음부터 pg_bigm으로 정했는데(04 ADR-04) 이 표만 낡아 있었다.
 
 > 📝 **보정**: MinIO는 공식 커뮤니티 Docker 이미지 배포가 중단되어(2026-12-08 확인) 개발용 S3 대체재를 SeaweedFS로 바꿨다.
 

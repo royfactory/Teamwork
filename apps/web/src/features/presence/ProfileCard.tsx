@@ -1,11 +1,12 @@
 import type { ChannelDto, UserDto } from '@weave/shared';
+import { avatarSrc } from '../../lib/avatar';
 import { Avatar, Button, Popover } from '@weave/ui';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../../api/client';
 import { t } from '../../i18n';
 import { emojiChar } from '../../lib/emoji';
-import { timeLabel } from '../../lib/format';
+import { timeLabel, whenLabel } from '../../lib/format';
 import { displayName } from '../../lib/names';
 import { zoneDiffLabel } from '../../lib/time';
 import { usePresence, watchUser } from '../../stores/presence';
@@ -15,6 +16,31 @@ import { useWorkspaces } from '../../stores/workspace';
 export function useWatchPresence(userId: string | null | undefined) {
   useEffect(() => (userId ? watchUser(userId) : undefined), [userId]);
   return usePresence((s) => (userId ? (s.presence[userId] ?? 'offline') : 'offline'));
+}
+
+/** NOTI-05 이 사용자가 방해금지 중인가. 끝나는 순간 다시 그린다 */
+export function useInDnd(u: Pick<UserDto, 'dndUntil'> | null | undefined): boolean {
+  const until = u?.dndUntil ? Date.parse(u.dndUntil) : 0;
+  const [, tick] = useState(0);
+  const active = until > Date.now();
+  useEffect(() => {
+    if (!active) return;
+    // setTimeout 최대값(약 24.8일)을 넘지 않게
+    const id = setTimeout(
+      () => tick((n) => n + 1),
+      Math.min(until - Date.now() + 500, 2 ** 31 - 1),
+    );
+    return () => clearTimeout(id);
+  }, [active, until]);
+  return active;
+}
+
+/** 아바타 점: 오프라인이면 숨김이 먼저, 접속 중·자리 비움인데 방해금지면 달(모양으로 구분) */
+export function useDisplayPresence(wid: string, userId: string | null | undefined) {
+  const presence = useWatchPresence(userId);
+  const user = useWorkspaces((s) => (userId ? s.byWs[wid]?.users[userId] : undefined));
+  const dnd = useInDnd(user);
+  return presence !== 'offline' && dnd ? ('dnd' as const) : presence;
 }
 
 export const presenceLabel = (p: 'online' | 'away' | 'offline') =>
@@ -34,6 +60,7 @@ function Card({
 }) {
   const navigate = useNavigate();
   const presence = useWatchPresence(user.id);
+  const dnd = useInDnd(user);
   const [, tick] = useState(0);
   useEffect(() => {
     const id = setInterval(() => tick((n) => n + 1), 60_000);
@@ -60,14 +87,24 @@ function Card({
       <Avatar
         userId={user.id}
         name={user.name}
-        src={user.avatarUrl}
+        src={avatarSrc(user, 192)}
         size={192}
-        presence={presence}
+        presence={dnd && presence !== 'offline' ? 'dnd' : presence}
       />
       <p className="mt-3 text-lg font-bold text-fg">{displayName(user)}</p>
       {user.displayName && <p className="text-sm text-fg-muted">{user.name}</p>}
       {user.title && <p className="text-sm text-fg-muted">{user.title}</p>}
-      <p className="mt-1 text-xs text-fg-subtle">{presenceLabel(presence)}</p>
+      <p className="mt-1 text-xs text-fg-subtle">
+        {/* "방해금지 중 · 오프라인"처럼 둘 다 읽는다 */}
+        {dnd && user.dndUntil
+          ? `${t('presence.dnd')} · ${presenceLabel(presence)}`
+          : presenceLabel(presence)}
+        {dnd && user.dndUntil && (
+          <span className="block">
+            {t('dnd.until', { time: whenLabel(user.dndUntil, myZone) })}
+          </span>
+        )}
+      </p>
       {(user.statusEmoji || user.statusText) && (
         <p className="mt-2 text-sm text-fg">
           {user.statusEmoji && (
@@ -100,6 +137,7 @@ export function ProfileTrigger({
   me,
   children,
   decorative,
+  label,
 }: {
   user: UserDto | undefined;
   wid: string;
@@ -108,6 +146,8 @@ export function ProfileTrigger({
   children: ReactNode;
   /** 같은 카드를 여는 다른 트리거가 있으면 Tab 정지·낭독에서 뺀다 (아바타) */
   decorative?: boolean;
+  /** 버튼 이름 (보이는 글자를 포함해야 한다, WCAG 2.5.3). 기본은 "프로필: 이름" */
+  label?: string;
 }) {
   if (!user) return <>{children}</>;
   return (
@@ -117,7 +157,9 @@ export function ProfileTrigger({
       trigger={
         <button
           type="button"
-          aria-label={decorative ? undefined : t('profile.title', { name: displayName(user) })}
+          aria-label={
+            decorative ? undefined : (label ?? t('profile.title', { name: displayName(user) }))
+          }
           {...(decorative ? { tabIndex: -1, 'aria-hidden': true } : {})}
           className="rounded-md text-left hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
         >

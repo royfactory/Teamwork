@@ -2,6 +2,7 @@ import { docMentions, type Doc, type MessageDto, type UserDto } from '@weave/sha
 import { MessageContent } from '@weave/editor';
 import {
   Button,
+  FileCard,
   IconButton,
   Menu,
   MessageItem,
@@ -24,6 +25,8 @@ import { ProfileTrigger } from '../presence/ProfileCard';
 import { EmojiPickerPopover } from './EmojiPickerPopover';
 import { useMessageCtx } from './MessageContext';
 import { ReactionBar } from './ReactionBar';
+import { Attachments } from '../files/Attachments';
+import { avatarSrc } from '../../lib/avatar';
 import { useWorkspaces } from '../../stores/workspace';
 import { lazy, memo, Suspense, useState } from 'react';
 import { t, type MessageKey } from '../../i18n';
@@ -204,7 +207,7 @@ export const MessageRow = memo(function MessageRow({
       <MessageItem
         userId={m.userId!}
         authorName={displayName(author)}
-        avatarUrl={author?.avatarUrl ?? null}
+        avatarUrl={avatarSrc(author, 36)}
         grouped={grouped}
         time={time}
         timeTitle={title}
@@ -246,7 +249,7 @@ export const MessageRow = memo(function MessageRow({
                   participants={(m.replyParticipantIds ?? []).map((id) => ({
                     userId: id,
                     name: displayName(users[id]),
-                    avatarUrl: users[id]?.avatarUrl ?? null,
+                    avatarUrl: avatarSrc(users[id], 20),
                   }))}
                   replyLabel={t('thread.replies', { count: m.replyCount })}
                   lastReplyLabel={
@@ -357,12 +360,22 @@ export const MessageRow = memo(function MessageRow({
         ) : (
           <>
             {!inThread && m.threadRootId && m.alsoSendToChannel && <ThreadReplyContext m={m} />}
-            <MessageContent
-              doc={m.contentJson}
-              fallbackText={m.contentText}
-              labels={contentLabels()}
-              resolve={ctx.resolver}
-            />
+            {m.contentText.trim() !== '' && (
+              <MessageContent
+                doc={m.contentJson}
+                fallbackText={m.contentText}
+                labels={contentLabels()}
+                resolve={ctx.resolver}
+              />
+            )}
+            {m.files && m.files.length > 0 && (
+              <Attachments
+                wid={ctx.wid}
+                files={m.files}
+                hasBody={m.contentText.trim() !== ''}
+                canRemove={() => canDelete}
+              />
+            )}
           </>
         )}
       </MessageItem>
@@ -415,7 +428,18 @@ export function PendingRow({
         )
       }
     >
-      <MessageContent doc={p.contentJson} fallbackText={p.contentText} labels={contentLabels()} />
+      {p.contentText.trim() !== '' && (
+        <MessageContent doc={p.contentJson} fallbackText={p.contentText} labels={contentLabels()} />
+      )}
+      {p.files && p.files.length > 0 && (
+        <ul className="mt-1 flex flex-col gap-1">
+          {p.files.map((f) => (
+            <li key={f.id}>
+              <FileCard name={f.name} mime={f.mime} size={f.size} />
+            </li>
+          ))}
+        </ul>
+      )}
     </MessageItem>
   );
 }

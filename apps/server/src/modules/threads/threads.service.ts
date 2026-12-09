@@ -16,7 +16,7 @@ import { DB } from '../../common/infra/tokens.js';
 import { Publisher, type EventBuffer } from '../../realtime/publisher/publisher.js';
 import { requireReadable } from '../channels/channel.repo.js';
 import { toMessageDto, type MessageRow } from '../messages/message.mapper.js';
-import { withReactions } from '../reactions/reaction.repo.js';
+import { withMessageExtras } from '../reactions/reaction.repo.js';
 
 /** 커서 = "{last_reply_at 원문(마이크로초) 또는 빈 값}|{rootId}" (JS Date는 밀리초라 경계가 어긋난다) */
 const encodeCursor = (at: string | null, id: string) =>
@@ -130,7 +130,7 @@ export class ThreadsService {
       hasMoreAfter = p.more;
       hasMoreBefore = after > 0 && (await page(lte(messages.seq, after), 'desc', 0)).more;
     }
-    const [rootDto, ...replyDtos] = await withReactions(
+    const [rootDto, ...replyDtos] = await withMessageExtras(
       this.db,
       actor.workspaceId,
       [root, ...rows].map(toMessageDto),
@@ -245,7 +245,7 @@ export class ThreadsService {
           .where(and(eq(messages.workspaceId, wid), inArray(messages.id, latest)))
           .orderBy(asc(messages.seq))
       : [];
-    const dtos = await withReactions(
+    const dtos = await withMessageExtras(
       this.db,
       wid,
       [...pageRows.map((r) => r.root), ...replyRows].map(toMessageDto),

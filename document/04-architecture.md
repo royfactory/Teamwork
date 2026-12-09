@@ -1,7 +1,7 @@
 # 시스템 아키텍처 및 API 설계 (MVP)
 
 > 기준 문서: [02-mvp-scope.md](./02-mvp-scope.md), [03-requirements.md](./03-requirements.md)
-> 작성일: 2026-12-08 · 상태: **초안 (v0.1)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검) · 상태: **초안 (v0.3)**
 > 상세 테이블 정의는 `05-erd.md`에서 다룬다. 이 문서에는 아키텍처를 이해하는 데 필요한 정도만 적는다.
 
 ---
@@ -203,6 +203,8 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 
 ### 6.2 엔드포인트 목록
 
+> 구현 현황(2026-12-09 점검): 아래 표에서 **아직 코드에 없는 경로**는 AUTH-01·03·04(`/auth/signup`·`verify-email`·`password/*`·`sso/*`, Entra 연결 때), ADM 단계의 `GET·PATCH /workspaces/{wid}`·`/members`·`/leave`·`/transfer-ownership`·`/workspaces/discover`, 그리고 `GET /sync`(WebSocket을 쓸 수 없을 때의 폴백, §7.5)다. 나머지는 컨트롤러와 일치한다.
+
 **인증 / 계정 (AUTH)**
 | Method | Path | 설명 | ID |
 |---|---|---|---|
@@ -215,9 +217,16 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 | POST | `/auth/password/forgot` · `/auth/password/reset` | 비밀번호 재설정 | AUTH-03 |
 | GET | `/auth/sso/{provider}/start` · `/callback` | SSO(OIDC) | AUTH-04 |
 | GET · DELETE | `/me/sessions` · `/me/sessions/{id}` | 세션 목록, 개별 종료 | AUTH-05 |
+| POST | `/me/sessions/revoke-others` | 현재 기기를 뺀 모든 세션 종료("다른 모든 기기에서 로그아웃") | AUTH-05 |
 | GET · PATCH | `/me` | 내 프로필 | AUTH-06 |
-| POST | `/me/avatar` | 아바타 업로드 URL 발급 | AUTH-06 |
-| GET · PATCH | `/me/preferences` | 테마, 알림, 단축키 등 개인 설정 | NOTI-03 |
+| POST | `/me/avatar` · `/me/avatar/complete` | 아바타 업로드 준비 `{ size ≤5MB, mime: JPG/PNG/GIF/WebP }` → `{ uploadId, upload }` / 완료 `{ uploadId }` → `MeDto`. Worker가 정사각형 32/72/192px(EXIF 제거)를 만들고 `user.updated`(`avatarUrls`) | AUTH-06 |
+| DELETE | `/me/avatar` | 아바타 지우기 → `MeDto` + `user.updated` | AUTH-06 |
+| GET | `/avatars/{uid}/{version}/{32\|72\|192}.webp?exp=&sig=` | 아바타 이미지 (로그인 불필요, HMAC 서명 = uid·버전·크기·만료, 현재 버전만, 만료까지 캐시, IP당 분당 600번). `UserDto.avatarUrls`가 이 URL이다 | AUTH-06 |
+| GET · PATCH | `/me/preferences` | 사용자 단위 설정 `UserPreferencesDto { notifySound, notifyShowPreview }` (테마·단축키는 클라이언트 로컬) | NOTI-03, 04 |
+| GET · PATCH | `/workspaces/{wid}/me/notifications` | 워크스페이스별 알림 설정 `NotificationPrefsDto { notifyDefault, notifyThreads, keywords ≤20, emailNotify }`. 대화방별 덮어쓰기는 `PATCH /channels/{cid}/me` | NOTI-03, 06 |
+| GET | `/push/vapid-public-key` | Web Push `applicationServerKey` | NOTI-04 |
+| POST · DELETE | `/me/push-subscriptions` | 구독 등록(`PushSubscription.toJSON()` 그대로, 현재 세션에 묶임, 멱등) / 해제 `{ endpoint }` | NOTI-04 |
+| POST | `/email/unsubscribe` | `{ token }` 이메일 알림 수신 거부 (로그인 불필요, HMAC 서명 토큰 `{uid}.{wid}.{sig}`, IP당 분당 30번). 서명이 틀리거나 멤버가 아니면 404 → 웹 `/unsubscribe/:token`은 전용 안내 문구. 토큰에는 만료가 없다(00 열린 질문) | NOTI-06 |
 | POST | `/realtime/ticket` | WebSocket 접속용 일회성 티켓 발급 | RT-01 |
 
 **워크스페이스 (WS / ADM)**
@@ -254,7 +263,7 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 | Method | Path | 설명 | ID |
 |---|---|---|---|
 | GET | `/channels/{cid}/messages?before=&after=&around=&limit=` | 루트 메시지 목록 | MSG-09 |
-| POST | `/channels/{cid}/messages` | 전송 `{ clientMsgId, contentJson, threadRootId?, alsoSendToChannel? }` (`fileIds[]`는 M3). 답글에 답글은 400 `THREAD_NESTING_NOT_ALLOWED`, `alsoSendToChannel`은 `threadRootId`가 있을 때만. 보낸 대화방·스레드의 임시 저장은 지운다 | MSG-01, THR-01, 03 |
+| POST | `/channels/{cid}/messages` | 전송 `{ clientMsgId, contentJson, threadRootId?, alsoSendToChannel?, fileIds?(≤10, M3) }`. 붙일 수 없는 파일(남의 것·업로드 전·실패·이미 붙음)은 409 `FILE_NOT_ATTACHABLE`. 파일만 보낼 때는 빈 문단 하나를 보낸다. 답글에 답글은 400 `THREAD_NESTING_NOT_ALLOWED`, `alsoSendToChannel`은 `threadRootId`가 있을 때만. 보낸 대화방·스레드의 임시 저장은 지운다 | MSG-01, THR-01, 03 |
 | PATCH | `/messages/{mid}` | 편집 | MSG-05 |
 | DELETE | `/messages/{mid}` | 삭제 | MSG-06 |
 | GET | `/messages/{mid}` | 단건 조회(링크 공유, 권한 검사) | MSG-11 |
@@ -269,26 +278,30 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 | POST | `/read-all` | 워크스페이스 전체 읽음. 멘션 인박스를 비우고, 읽음 위치나 멘션 수가 실제로 바뀐 대화방만 응답·`read_state.updated`로 준다 | NOTI-01 |
 | PUT · DELETE | `/channels/{cid}/draft` | 임시 저장 `{ threadRootId?, contentJson }` → `DraftDto` / 지우기 `?threadRootId=` → 204. 둘 다 `draft.updated`(본인) | MSG-10 |
 
-**파일 (FILE)**
+**파일 (FILE)**: 모든 경로 앞에 `/workspaces/{wid}`가 붙는다.
 | Method | Path | 설명 | ID |
 |---|---|---|---|
-| POST | `/files` | 업로드 준비 `{ name, size, mime }` → `{ fileId, uploadUrl }` | FILE-01 |
-| POST | `/files/{fid}/complete` | 업로드 완료 알림 → 후처리 작업 등록 | FILE-01 |
-| DELETE | `/files/{fid}` | 첨부 삭제 | FILE-05 |
-| GET | `/files/{fid}/download` | 권한 검사 후 서명 URL로 302 리다이렉트 (5분 유효) | FILE-03 |
-| GET | `/files/{fid}/thumb/{size}` | 썸네일 (같은 방식) | FILE-02 |
-| GET | `/channels/{cid}/files?cursor=` | 대화방 파일 목록 | FILE-04 |
+| POST | `/files` | 업로드 준비 `PrepareUploadBody { name, size, mime }` → `{ file: FileDto(pending), upload: { method:'PUT', url, headers, expiresAt(15분) } }`. 크기가 워크스페이스 한도를 넘으면 413 `FILE_TOO_LARGE` | FILE-01 |
+| POST | `/files/{fid}/complete` | 업로드 완료 → 객체·크기 확인 → `FileDto(processing)` + 후처리 작업. 없거나 크기가 다르면 409 `FILE_UPLOAD_INCOMPLETE` | FILE-01 |
+| GET | `/files/{fid}` | `FileDto` (올린 사람, 또는 붙은 대화방을 읽을 수 있는 사람) | FILE-01 |
+| DELETE | `/files/{fid}` | 첨부 삭제 (올린 사람·관리자) → 204 + 붙은 메시지의 `message.updated`. 본문 없는 메시지의 마지막 첨부는 409 `FILE_LAST_ATTACHMENT` | FILE-05 |
+| POST | `/files/urls` | `{ items: [{ fileId, variant: original\|thumb_360\|thumb_720\|thumb_1440, download? }] ≤100 }` → `{ urls: [{ fileId, variant, url, expiresAt }] }`. 권한 검사 후 서명 URL(원본 5분, 썸네일 1시간). `download`·`attachmentOnly` 파일은 `Content-Disposition: attachment` | FILE-02, 03, 06 |
+| GET | `/channels/{cid}/files?cursor=&limit=` | 대화방 파일 목록, 최신순 → `{ files: FileDto[], nextCursor }` | FILE-04 |
 
-**검색 / Activity / 상태**: `/quick-switch`, `/activity`는 앞에 `/workspaces/{wid}`가 붙는다. `/me/*`는 사용자 단위라 붙지 않는다.
+> 📝 **보정 (M3 계약)**: 처음에는 `GET /files/{fid}/download`·`/thumb/{size}`가 302로 서명 URL에 보내기로 했으나, `<img>`·다운로드 링크는 Bearer 헤더를 보낼 수 없어(Access 토큰은 메모리에만 있다) 인증할 수 없다. 그래서 API가 권한을 검사한 뒤 서명 URL을 **JSON으로** 주는 `POST /files/urls`(한 화면의 파일을 한 번에)로 바꿨다. 썸네일 URL은 1시간 동안 같은 값을 캐시해 쓴다.
+
+**검색 / Activity / 상태**: `/search/*`, `/quick-switch`, `/activity`는 앞에 `/workspaces/{wid}`가 붙는다. `/me/*`는 사용자 단위라 붙지 않는다.
 | Method | Path | 설명 | ID |
 |---|---|---|---|
-| GET | `/search/messages?q=&sort=&cursor=` | 메시지 검색. 수식어는 서버에서 파싱 | SRCH-01, 02 |
-| GET | `/search/files` · `/search/channels` · `/search/people` | 탭별 검색 | SRCH-04 |
+| GET | `/search/messages?q=&sort=relevance\|recent&cursor=&limit=20` | 메시지 검색 → `{ hits: [{ message, channel, highlights, isThreadReply }], nextCursor, resolved, issues, narrowedToRecent }`. 수식어는 서버가 `parseSearchQuery`로 다시 파싱하고 from:/in: 이름을 권한 안에서 ID로 해석한다. 검색어는 최근 검색어에 남는다 | SRCH-01, 02, 05 |
+| GET | `/search/files?q=&kind=` · `/search/channels?q=` · `/search/people?q=` | 탭별 검색 (파일명·형식 / 채널 이름·주제·설명 / 이름·표시 이름·직함). 커서 페이지 | SRCH-04 |
+| GET · DELETE | `/search/recent` · `/search/recent?q=` | 최근 검색어 10개 / 하나 지우기 | SRCH-05 |
 | GET | `/quick-switch?q=&limit=` | 빠른 전환기 서버 보강 결과 → `{ items: (channel \| user)[] }`. "최근 방문"은 클라이언트 로컬 | SRCH-03 |
 | GET | `/activity?filter=all\|mentions\|reactions\|threads&cursor=&limit=` | Activity 목록 → `{ items: ActivityDto[], nextCursor, unreadCount }` | NOTI-02 |
 | POST | `/activity/read` | `{ ids: [] }` 또는 `{ all: true }` → `{ ids \| null, unreadCount }` + `activity.read` | NOTI-02 |
 | PUT · DELETE | `/me/status` | 상태 메시지 `{ emoji(단축 이름) \| null, text ≤100, expiresAt \| null }` → `MeDto` + `user.updated`. 만료 프리셋은 클라이언트가 사용자 시간대로 `expiresAt`을 계산 | PRES-03 |
-| PUT · DELETE | `/me/dnd` | 방해금지 설정 / 해제 | NOTI-05 |
+| GET · PUT · DELETE | `/me/dnd` | 방해금지 상태 `DndDto` / 수동 설정 `{ until }`(프리셋은 클라이언트가 내 시간대로 계산) / 수동 해제. 시작·끝날 때 `user.updated`(`dndUntil`) | NOTI-05 |
+| PUT | `/me/dnd/schedule` | `{ schedule: { mon: ["22:00","08:00"], … } \| null }` 요일별 시간대(내 시간대 기준), 전체 교체 | NOTI-05 |
 | PUT | `/me/presence` | `{ manual: "away" \| "auto" }` → `PresenceDto` | PRES-01 |
 | GET | `/sync?cursors=` | 델타 동기화 (§7.5) | RT-03 |
 
@@ -308,6 +321,8 @@ GET /api/v1/workspaces/{wid}/bootstrap
   "threads": { "unreadCount": 3 },
   "activity": { "unreadCount": 2 },
   "drafts": [ { "channelId": "...", "threadRootId": null, "contentJson": {...}, "updatedAt": "..." } ],  // ✏️ 표시는 이 목록으로
+  "notifications": { "notifyDefault": "mentions", "notifyThreads": "all", "keywords": [], "emailNotify": true },  // M3
+  "limits": { "maxFileSizeMb": 100 },   // M3, 업로드 전에 클라이언트가 막는다
   "eventSeq": 88123          // 이 값부터 WebSocket 이벤트를 이어 받는다
 }
 ```
@@ -337,6 +352,7 @@ Client                      API                         Gateway                 
 { "t": "event", "wid": "…", "seq": 88124, "type": "message.created", "data": { ... } }
 { "t": "ephemeral", "wid": "…", "type": "typing", "data": { "channelId": "…", "userId": "…", "threadRootId": null } }
 { "t": "ephemeral", "wid": null, "type": "presence", "data": { "userId": "…", "presence": "online" | "away" | "offline" } }
+{ "t": "ephemeral", "wid": "…", "type": "notification", "data": NotificationPayload }    // NOTI-04, 사용자의 연결 중 한 곳에만
 { "t": "error", "code": "RATE_LIMITED", "message": "…", "frame": "typing" }   // frame이 없으면 subscribe에 대한 오류
 { "t": "ping" }
 
@@ -345,7 +361,8 @@ Client                      API                         Gateway                 
 { "t": "subscribe", "cursors": { "<wid>": 88123 } }
 { "t": "typing", "wid": "…", "channelId": "…", "threadRootId": null }   // 입력하는 동안 3초 간격
 { "t": "presence.watch", "userIds": ["…"] }        // 화면에 보이는 사용자만 구독, 보낼 때마다 전체 교체 (최대 500명)
-{ "t": "focus", "state": "active" | "idle" | "hidden", "wid": "…", "channelId": "…" }  // away 판단, 알림 억제
+{ "t": "focus", "state": "active" | "idle" | "hidden", "wid": "…", "channelId": "…",
+  "clientType": "web" | "desktop", "notifyPermission": "granted" | "denied" | "default" }  // away 판단, 알림을 띄울 한 곳 고르기 (M3 필드는 선택)
 ```
 - 계약: `ClientFrame`(`packages/shared/events/protocol.ts`), 서버 프레임 `ServerFrame`, ephemeral 페이로드 `EPHEMERAL_PAYLOADS`.
 - `typing`: Gateway가 같은 워크스페이스의 그 대화방 멤버 연결에만 중계한다(보낸 사람 자신은 제외). 받은 쪽은 5초 동안 새 신호가 없으면 지운다(PRES-02).
@@ -356,17 +373,17 @@ Client                      API                         Gateway                 
 
 > 📝 **보정 (M2 계약)**: 처음 예시에는 `typing`·`focus`·`ephemeral`에 `wid`가 없었다. 연결 하나로 여러 워크스페이스를 받으므로(RT-01) 워크스페이스를 명시하도록 바꿨다. 프레즌스는 사용자 단위라 `wid: null`이다.
 - `event`: DB에 기록되는 이벤트. `seq`가 있고 다시 받을 수 있다.
-- `ephemeral`: 입력 중 표시, 프레즌스. 기록하지 않고 다시 받을 수도 없다.
+- `ephemeral`: 입력 중 표시, 프레즌스, 알림(`notification`, M3). 기록하지 않고 다시 받을 수도 없다.
 
 ### 7.3 이벤트 카탈로그
 | type | 전달 대상 | 데이터 요약 | 관련 ID |
 |---|---|---|---|
 | `message.created` | 대화방 멤버 (공개 채널이면 미리보기 중인 사람도) | 메시지 전체, `clientMsgId` | MSG-01 |
-| `message.updated` | 대화방 멤버 | `message` (MessageDto 전체. `reactions`는 없다 → 기존 값 유지) | MSG-05 |
+| `message.updated` | 대화방 멤버 | `message` (MessageDto 전체. `reactions`는 없다 → 기존 값 유지). M3: 첨부(`files`)의 처리 상태가 바뀌거나 첨부를 지워도 이 이벤트로 온다 | MSG-05, FILE-01, 05 |
 | `message.deleted` | 대화방 멤버 | `message, hard` (`hard=false`면 답글이 있어 placeholder로 남는다) | MSG-06 |
 | `reaction.added` / `reaction.removed` | 대화방 멤버 | `messageId, channelId, threadRootId, emoji, userId, count`(이 이모지의 권위 있는 총 개수) | MSG-07 |
 | `thread.updated` | 대화방 멤버 | `rootId, channelId, replyCount, replyParticipantIds(≤5), lastReplyAt, lastReplySeq` | THR-02 |
-| `channel.created` / `channel.updated` / `channel.archived` | 공개 채널이면 워크스페이스 전체, 비공개면 멤버 | 채널 메타 | CH-01, 02, 05 |
+| `channel.created` / `channel.updated` / `channel.archived` / `channel.unarchived` | 공개 채널이면 워크스페이스 전체, 비공개면 멤버 | 채널 메타 | CH-01, 02, 05 |
 | `channel.member_joined` / `channel.member_left` | 대화방 멤버 + 해당 사용자 | `channel, userIds` | CH-04 |
 | `read_state.updated` | **본인의 다른 기기** | `channelId, lastReadSeq, mentionCount` (권위 있는 값. "안 읽음으로 표시"로 뒤로 갈 수 있다). M2: Worker가 멘션을 `mention_inbox`에 넣거나 스레드 읽음으로 지울 때도 이 이벤트로 멘션 수를 알린다 | NOTI-01, MSG-03 |
 | `channel.prefs_updated` | 본인 | `channelId, muted, notify` | CH-08 |
@@ -375,12 +392,15 @@ Client                      API                         Gateway                 
 | `activity.created` | 본인 | `activity, unreadCount`. 리액션 묶음이 갱신되면 같은 `activity.id`로 다시 온다(덮어쓴다) | NOTI-02 |
 | `activity.read` | 본인 | `ids \| null(전부), unreadCount` (권위 있는 값) | NOTI-02 |
 | `draft.updated` | 본인 | `channelId, threadRootId, draft \| null` | MSG-10 |
-| `user.updated` | 워크스페이스 전체 | `user` (프로필, 상태 메시지 `statusEmoji/Text/ExpiresAt`. 만료로 지워질 때도) | AUTH-06, PRES-03 |
+| `user.updated` | 워크스페이스 전체 | `user` (프로필, 상태 메시지 `statusEmoji/Text/ExpiresAt`. 만료로 지워질 때도. M3: `avatarUrls`, 방해금지 `dndUntil`의 시작·끝) | AUTH-06, PRES-03, NOTI-05 |
 | `member.joined` | 워크스페이스 전체 | `user` (초대 수락으로 새 멤버) | WS-03 |
-| `member.deactivated` | 워크스페이스 전체 | `userId` | ADM-02 |
-| `workspace.updated` | 워크스페이스 전체 | 설정 | WS-05 |
-| `notification` | 본인 (알림을 띄울 클라이언트 1곳) | 알림 표시 정보 | NOTI-04 |
+| `member.deactivated` | 워크스페이스 전체 | `userId` (ADM 단계에서 추가, 아직 `EVENT_PAYLOADS`에 없음) | ADM-02 |
+| `workspace.updated` | 워크스페이스 전체 | 설정 (ADM 단계에서 추가, 아직 없음) | WS-05 |
+| ~~`notification`~~ | – | **기록 이벤트가 아니다.** ephemeral `notification`(§7.2)으로 한 연결에만 보낸다 | NOTI-04 |
 | `session.revoked` | 해당 세션 | 이 이벤트를 받으면 연결 종료 | AUTH-05, ADM-02 |
+
+> 📝 **보정 (M3 계약)**: 파일 처리 결과는 새 `file.updated` 대신 `message.updated`로 알린다. 첨부는 메시지의 일부이고 대화방 멤버 전원이 같은 화면(메시지 카드)을 고쳐야 하므로 같은 이벤트·같은 audience가 맞다. 아직 메시지에 붙지 않은 파일은 올린 사람만 관심이 있으므로 `complete` 응답과 `GET /files/{fid}`로 충분하다.
+> 알림(`notification`)은 기록하지 않는 ephemeral로 바꿨다. 기록 이벤트는 그 사용자의 모든 연결에 가고 재연결하면 다시 오는데, 알림은 한 곳에만 한 번 띄워야 하고 오래된 알림을 다시 띄우면 안 된다(NOTI-04, NOTI-05).
 
 ### 7.4 이벤트 발행 파이프라인
 ```
@@ -463,21 +483,32 @@ can(actor, action, resource): Promise<boolean>
 // action: 'channel.read' | 'channel.post' | 'channel.rename' | 'message.delete' | ...
 ```
 - 03 §12 권한 매트릭스를 **코드로 된 정책 테이블 하나**로 옮기고, 같은 테이블로 테스트를 생성한다.
-- 채널 접근 가능 여부(`channel.read`)는 요청 범위 캐시와 Redis 캐시(60초, 멤버십이 바뀌면 무효화)로 처리한다.
+- 채널 접근 가능 여부(`channel.read`)는 지금 요청마다 DB로 확인한다. Redis 캐시(60초, 멤버십이 바뀌면 무효화)는 부하 테스트(11주차)에서 필요하다고 나오면 넣는다.
+- 📝 보정(2026-12-09): 처음에는 Redis `acl:{wid}:{uid}` 캐시를 두기로 했으나 M3까지 캐시 없이도 성능 목표를 만족해 넣지 않았다. 캐시를 무효화하는 경로가 늘수록 권한 누락 위험이 커지기 때문이다(05 §4.4).
 
 ### 8.3 파일 업로드 (FILE-01 ~ 06)
 ```
 Client ─POST /files {name,size,mime}─▶ API: 크기·권한 검사 → files INSERT(status=pending)
-       ◀─ { fileId, uploadUrl(Presigned PUT, 15분) } ─
-Client ─PUT uploadUrl (진행률 표시)──▶ Storage
-Client ─POST /files/{id}/complete──▶ API: 객체 존재·크기 확인 → status=processing → 작업 등록
-Worker: 앞부분 바이트로 실제 MIME 판별(file-type) → 이미지면 sharp로 썸네일 생성(360/720/1440) + EXIF 제거
-        → width/height 기록 → status=ready → (메시지에 붙어 있으면) message.updated 이벤트
-Client: 메시지를 보낼 때 fileIds를 함께 보낸다 → 서버가 소유자와 status를 검증하고 메시지에 연결한다
+       ◀─ { file, upload: { url(Presigned PUT, 15분), headers } } ─
+Client ─PUT uploadUrl (진행률 표시)──▶ Storage (업로드 키 ws/{wid}/uploads/{fid}, Content-Type·Content-Length 서명)
+Client ─POST /files/{id}/complete──▶ API: 업로드 키 크기 확인 → 불변 키(…/original)로 복사 → 업로드 키 삭제 → status=processing → 작업 등록
+Worker: 불변 키 크기를 다시 확인(다르면 failed) → 앞부분 바이트로 실제 MIME 판별(file-type) → 이미지면 sharp로 썸네일 생성(360/720/1440) + EXIF 제거
+        → width/height 기록 → status=ready(실패하면 failed) → (메시지에 붙어 있으면) message.updated 이벤트
+Client: 메시지를 보낼 때 fileIds를 함께 보낸다 → 서버가 소유자와 status(processing·ready)를 검증하고 메시지에 연결한다
+        (처리가 끝나기 전에 보내도 된다. 끝나면 message.updated로 썸네일이 채워진다)
+Client: 화면에 보일 파일의 서명 URL을 POST /files/urls로 한 번에 받는다 (원본 5분, 썸네일 1시간)
 ```
-- 키 구조: `ws/{workspaceId}/files/{fileId}/original`, `.../thumb_360.webp`
+- 키 구조: 업로드 `ws/{workspaceId}/uploads/{fileId}` → 불변 `ws/{workspaceId}/files/{fileId}/original`, `.../thumb_360.webp`. 업로드 URL은 만료(15분)까지 다시 쓸 수 있으므로, 확인을 마친 파일은 브라우저가 쓸 수 없는 키로 옮긴다. 그 사이 다시 올린 업로드 키는 정리 작업이 지운다. Worker는 크기 상한을 두고 읽는다(이미지 50MB, 아바타 5MB).
 - 업로드한 뒤 24시간 안에 메시지에 붙지 않은 파일은 Worker가 정리한다.
-- 다운로드는 항상 API를 거쳐 권한을 검사한 뒤 5분짜리 서명 URL로 리다이렉트한다. 브라우저 캐시를 위해 썸네일 URL은 1시간 동안 재사용한다.
+- 다운로드·썸네일은 항상 API(`POST /files/urls`)가 권한을 검사한 뒤 서명 URL을 준다(원본 5분, 썸네일 1시간 — 브라우저 캐시를 위해 같은 URL을 재사용). SVG·HTML 등 `attachmentOnly` 파일은 항상 `Content-Disposition: attachment`(FILE-06).
+- Worker 분류(FILE-06): 미리보기 종류는 **판별한 실제 형식**(`file-type`, 앞 4KB)으로만 정한다 — `image/jpeg·png·gif·webp`→image, `application/pdf`→pdf, `video/mp4·webm`→video, 나머지 none. 실행 파일로 판별되거나 SVG·HTML·XML(선언 형식·확장자 포함)이면 `attachmentOnly`(미리보기 없음, 항상 `attachment`, 원본 Content-Type은 `application/octet-stream`). 50MB 초과·1억 픽셀 초과 이미지는 썸네일을 만들지 않는다. 디코딩 실패는 `failed`(파일 카드로 표시).
+- 아바타(AUTH-06)는 `files`에 `purpose=avatar`·`workspace_id=NULL`로 올리고, Worker(`avatar.process`)가 실제 형식을 확인한 뒤 정사각형 32/72/192px webp를 `users/{uid}/avatar/v{버전}/{크기}.webp`로 만든다(이전 버전은 지운다).
+  `UserDto.avatarUrls`는 스토리지 서명 URL이 아니라 **API 경로 + HMAC 서명**(`/avatars/{uid}/{버전}/{크기}.webp?exp=&sig=`)이다. `<img>`가 그대로 쓸 수 있다.
+  만료는 하루 단위로 내림한 날 + 2일이라 같은 날에는 같은 URL(캐시 유지)이고, 받은 뒤 24~48시간 유효하다. `expiresAt`은 이 만료와 같다. 서명에 만료가 들어가므로 오래된 URL을 계속 쓸 수 없다.
+
+> 📝 **보정 (M3 보안 검토)**: 처음에는 버전만 서명해 버전이 바뀔 때까지 영원히 유효했다. 퇴사·이동한 사람이 예전에 받은 URL로 계속 볼 수 있어 만료를 서명에 넣었다(하루 단위 버킷으로 캐시는 유지).
+
+> 📝 **보정 (M3 구현)**: 아바타 URL을 스토리지 서명 URL로 하면 `toUserDto`(동기 함수, 모든 응답·이벤트에서 쓴다)마다 비동기 서명이 필요하고, 서명이 바뀔 때마다 캐시가 깨진다. API가 HMAC으로 서명한 버전 경로를 주고 이미지를 직접 내려주는 쪽으로 바꿨다.
 
 ### 8.4 검색 (SRCH)
 ```ts
@@ -488,10 +519,18 @@ interface SearchProvider {
 }
 ```
 - **MVP 구현(PostgresSearchProvider)**: `messages.content_text`에 `pg_bigm` GIN 인덱스를 건다. 인덱싱은 트랜잭션 안에서 바로 반영되므로 SRCH-06의 5초 목표를 자연히 만족한다.
-- **권한 필터**: 검색하는 시점에 내가 접근할 수 있는 채널 ID 목록(공개 채널 + 내 멤버십)을 계산해 `channel_id = ANY($ids)` 조건으로 넣는다(SRCH-06).
-- **수식어 파싱**: `packages/shared/search-query.ts`에 두고 클라이언트와 서버가 함께 쓴다. 필터 UI와 수식어를 양방향으로 동기화하는 데 쓴다(SRCH-02).
+- **현재 구현**: `SearchProvider`로 분리하지 않고 `modules/search/search.service.ts`가 SQL을 직접 쓴다(아래 "열린 결정").
+- **권한 필터**: 검색 쿼리 안에 "공개 채널이거나 내가 활성 멤버인 채널" 조건(`channel_id IN (SELECT … FROM channels … type='public' OR EXISTS (channel_members … left_at IS NULL))`)을 넣는다. 검색할 때마다 현재 멤버십으로 검사하므로 내보내진 사람은 바로 볼 수 없다(SRCH-06).
+- **제한**: 검색어는 단어·"문구"를 합쳐 10개(`searchTermsMax`), `from:`·`in:`은 각각 10개. 쿼리 하나는 `SET LOCAL statement_timeout = 3000`(3초)로 끊고 더 구체적인 검색어를 안내한다. 관련도순은 offset 커서라 1,000번째까지만 넘길 수 있다(최신순은 `(created_at, id)` 커서로 제한 없음). 1글자 검색어는 최근 90일로 좁힌다(`narrowedToRecent`). LIKE 기반이라 영문 대소문자를 구분한다.
+- 📝 보정(2026-12-09, M3 구현): 권한 필터를 미리 계산한 ID 배열(`ANY($ids)`) 대신 쿼리 안 조건으로 바꿨다. 채널이 많은 사용자의 배열 전달이 필요 없고 멤버십 변경과 검사 사이 틈이 없다.
+- **수식어 파싱**: `packages/shared/src/search-query/`의 `parseSearchQuery`·`formatSearchQuery`(순수 함수)를 클라이언트와 서버가 함께 쓴다. 필터 UI와 수식어를 양방향으로 동기화하는 데 쓴다(SRCH-02).
+  - 수식어: `from:@이름`, `in:#채널`(또는 `in:채널`), `in:@이름`(DM), `before:`·`after:`·`on:YYYY-MM-DD`, `has:file|link`, `is:thread`. 이름은 대소문자 무시, 공백이 있으면 `from:"남궁 리아"`. `"정확한 문구"`.
+  - 모르는 `키:값`(URL·시각)은 일반 단어다. 잘못된 날짜·값은 조건에서 빼고 `issues`로 돌려준다(결과 화면에 안내).
+  - 파서는 토큰만 뽑는다. 사람·채널 이름을 ID로 바꾸는 일은 서버가 권한 안에서 하고 결과의 `resolved`로 알려준다(못 찾으면 결과 0건).
+  - 날짜 경계는 **검색하는 사람의 시간대** 기준: `before:D` = D 00:00 이전, `after:D` = D 다음 날 00:00 이후, `on:D` = D 하루.
 - **정렬**: 관련도순은 `bigm_similarity`에 최신 가중치를 곱해서 계산하고, 최신순은 `created_at DESC`.
-- **전환 기준**: 메시지가 1천만 건을 넘거나 p95가 1초를 넘으면 `MeilisearchProvider`로 바꾸고, Worker의 인덱싱 작업을 활성화한다.
+- **전환 기준**: 메시지가 1천만 건을 넘거나 p95가 1초를 넘으면 `MeilisearchProvider`로 바꾸고, Worker의 인덱싱 작업을 활성화한다. 전환하려면 먼저 위 SQL을 `SearchProvider` 뒤로 옮겨야 한다.
+- **측정(2026-12-09, M3 QA)**: 메시지 100만 건에서 p95 649ms, 가장 느린 검색어 "배포"(결과가 많음) 815ms. 목표 안이지만 여유가 작다(00 열린 질문).
 
 ### 8.5 알림 (NOTI)
 ```
@@ -508,14 +547,26 @@ Worker:
     - @here의 "온라인" = §8.6 계산 결과가 online인 멤버(자리비움 제외, 03 §17 Q4)
     - 편집(MSG-05)은 새로 추가된 멘션만 담은 작업을 다시 넣는다. DM 뱃지·스레드 답글 알림은 새 메시지일 때만
     - 리액션(MSG-07)은 "notify.reaction" 작업 → 받는 사람(메시지 작성자)의 1시간 묶음 Activity
- ── M2는 여기(1~2단계)까지. 3~5단계(푸시·DND·이메일)는 M3 ──
- 3. DND 확인 → DND 중이면 푸시를 보내지 않는다 (NOTI-05)
+ 2.5 (M3) 푸시 대상: 대화방별 notify가 default가 아니면 그것, 아니면 워크스페이스 notifyDefault. none이거나 음소거면 제외.
+     DM(새 메시지) → dm, 멘션 → mention / channel_mention, 키워드(대소문자 무시) → keyword, 팔로우 스레드 → thread_reply,
+     설정이 all이면 채널 본문에 보이는 새 메시지 → message. 편집은 새 멘션만
+ 3. DND 확인 → DND 중이면 푸시·소리를 보내지 않는다 (NOTI-05). 끝난 뒤 몰아서 보내지 않는다
  4. 전달 경로 결정 (Redis에 있는 사용자의 클라이언트 상태를 본다)
     - 해당 대화방에 포커스가 있는 클라이언트가 있으면 → 보내지 않는다
-    - 연결된 클라이언트가 있으면 → 데스크톱 > 웹 순서로 고른 1곳에만 notification 이벤트를 보낸다
-    - 연결된 클라이언트가 없으면 → Web Push (PushProvider)
- 5. 이메일 지연 작업 등록 (delay 15분, NOTI-06) → 실행 시점에 아직 안 읽었으면 묶어서 발송 (1시간에 1통)
+    - 연결된 클라이언트가 있으면 → 데스크톱 > 웹 순서로(focus 프레임의 clientType, notifyPermission=granted인 연결만) 고른 1곳에만 ephemeral notification을 보낸다
+    - 그런 연결이 없으면 → 구독마다 notify.push 작업 하나 (작업 트랜잭션 밖에서 보낸다, 전체 5초 제한).
+      보내기 직전에 그 대화방 멤버인지 다시 확인. gone(404/410)이면 구독 삭제, 그 밖의 실패 5번이면 삭제.
+      body는 항상 채운다: 미리보기를 숨겼거나 본문이 없으면 받는 사람 로케일의 일반 문구(서비스 워커는 그대로 띄운다)
+    - Web Push endpoint는 허용한 푸시 서비스 호스트(WEAVE_PUSH_ALLOWED_HOSTS)·https·443만. 구독할 때 DNS가 공인 주소인지 보고,
+      보낼 때는 연결 시점의 주소가 사설·루프백·링크로컬이면 연결하지 않는다(SSRF, DNS rebinding)
+    - 연결 한 곳으로는 Redis user:{uid} {type:'notify', connId, payload} → 그 연결을 가진 Gateway가 ephemeral notification
+ 5. 이메일 지연 작업 등록 (jobs notify.email, run_at = 15분 뒤, 사용자·워크스페이스당 대기 1개, NOTI-06)
+    → 실행 시점에 mention_inbox에 남은(안 읽은) 것을 최대 20건 묶어 발송. 1시간 안에 보냈으면 다음 가능 시각으로 다시 예약
+    → 받는 사람이 워크스페이스 활성 멤버가 아니거나 email_notify가 꺼졌으면 보내지 않고, 그 대화방에서 나간(내보내진) 경우 그 대화방 항목은 뺀다
+    → 메일 하단에 수신 거부 링크({웹}/unsubscribe/{token}, HMAC = WEAVE_EMAIL_UNSUBSCRIBE_SECRET)
 ```
+> 📝 **보정 (M3 보안 검토)**: Worker는 종류별 레인으로 나눠 돈다 — push(동시 4), mail(2), files(2), notify(2). 한 종류가 막혀도(푸시 서비스 장애, 큰 이미지) 다른 레인은 계속 처리한다. 바깥 네트워크로 나가는 Web Push는 "외부 처리기"로, 작업 행을 먼저 꺼내 커밋한 뒤 트랜잭션 밖에서 보낸다(실패하면 다시 넣는다).
+
 > 📝 **보정 (M2, 2026-12-08)**: 작업 큐는 처음에 BullMQ로 정했으나, M2에서는 **PostgreSQL `jobs` 아웃박스**(05 §3.8)로 한다.
 > 작업 행을 도메인 쓰기와 같은 트랜잭션에 넣으므로 "커밋은 됐는데 작업 등록 전에 죽는" 유실이 없고, 처리(행 잠금 → 처리 → 삭제 → 이벤트 기록)도 한 트랜잭션이라 정확히 한 번 반영된다. 새 의존성이 없고 통합 테스트에서 같은 코드로 돌릴 수 있다.
 > API는 커밋 후 Redis `jobs:wake`에 넣어 Worker를 바로 깨우고(BRPOP), 놓치면 1초 폴링으로 처리한다. 처리량이 커지거나 지연 작업(이메일 15분)이 늘면 BullMQ를 다시 검토한다.
@@ -534,11 +585,11 @@ Worker:
 ### 8.7 예약 작업 (Worker cron)
 | 작업 | 주기 | 관련 ID |
 |---|---|---|
-| jobs 아웃박스 처리 (알림 대상 계산, 초대 메일) | 상시 (`jobs:wake` + 1초 폴링) | MSG-03, NOTI-02, WS-03 |
+| jobs 아웃박스 처리 — 레인별 동시 실행: push 4(`notify.push`), mail 2(`mail.invite`·`notify.email`), files 2(`file.process`·`avatar.process`), notify 2(`notify.message`·`notify.reaction`) | 상시 (`jobs:wake` + 1초 폴링) | MSG-03, NOTI-02~06, FILE-02, WS-03 |
 | 만료된 상태 메시지 지우기 → `user.updated` | 1분 | PRES-03 |
 | 90일 지난 Activity 삭제 | 1시간 | NOTI-02 |
-| DND 스케줄 시작·종료 이벤트 | 1분 | NOTI-05 |
-| 메시지에 붙지 않은 파일, 삭제된 파일 정리 | 1시간 | FILE-05 |
+| 방해금지(수동·스케줄) 시작·끝 → `user.updated`(dndUntil). 마지막으로 알린 값은 Redis `dnd:last:{uid}` | 1분 | NOTI-05 |
+| 24시간 안에 붙지 않은 업로드 지움 표시, 완료 뒤 다시 올린 업로드 키 삭제, 지운 지 24시간 지난 파일의 스토리지(원본·썸네일)와 행 삭제 | 1시간 | FILE-01, 05 |
 | 소프트 삭제한 지 30일 지난 메시지 본문 지우기 | 1일 | 03 §17 Q3 |
 | 오래된 events 파티션 DROP | 1일 | §7.4 |
 | 만료된 초대, 세션, 티켓 정리 | 1시간 | WS-03, AUTH-05 |
@@ -550,26 +601,31 @@ Worker:
 ```ts
 // packages/providers
 export interface StorageProvider {
-  createUploadUrl(key: string, mime: string, size: number, ttlSec: number): Promise<string>;
-  createDownloadUrl(key: string, opts: { ttlSec: number; filename?: string; inline?: boolean }): Promise<string>;
-  head(key: string): Promise<{ size: number } | null>;
+  createUploadUrl(key: string, mime: string, size: number, ttlSec: number): Promise<{ url: string; headers: Record<string, string>; expiresAt: Date }>;
+  createDownloadUrl(key: string, opts: { ttlSec: number; filename?: string; inline?: boolean; contentType?: string; signedAt?: Date }): Promise<string>;
+  head(key: string): Promise<{ size: number; contentType?: string } | null>;
   getRange(key: string, start: number, end: number): Promise<Buffer>;
+  get(key: string): Promise<Buffer>;
   put(key: string, body: Buffer, mime: string): Promise<void>;
   delete(keys: string[]): Promise<void>;
-}
-export interface MailProvider   { send(msg: { to: string; subject: string; html: string; text: string }): Promise<void>; }
+  ensureBucket(corsOrigins: string[]): Promise<void>;   // 개발·테스트: 버킷과 브라우저 직접 업로드용 CORS
+}  // 구현: S3 (@aws-sdk, path-style) — 개발 SeaweedFS. signedAt을 고정하면 같은 URL(썸네일 캐시)
+export interface MailProvider   { send(msg: { to: string; subject: string; text: string }): Promise<void>; close(): Promise<void>; }  // 일반 텍스트만 (M2 구현)
 export interface AuthProvider   { getAuthorizeUrl(state: string, pkce: string): string; exchangeCode(code: string, verifier: string): Promise<OidcProfile>; }
-export interface PushProvider   { send(sub: PushSubscription, payload: PushPayload): Promise<'ok' | 'gone'>; }
+export interface PushProvider   { readonly publicKey: string; send(sub: { endpoint: string; keys: { p256dh: string; auth: string } }, payload: WebPushPayload, opts?: { ttlSec?: number; urgency?: 'normal' | 'high' }): Promise<'ok' | 'gone' | 'failed'>; }  // 구현: webpush(VAPID), memory(테스트)
 export interface SearchProvider { /* §8.4 */ }
 ```
 
 | 환경변수 | 개발 | 운영 (연결 예정) |
 |---|---|---|
-| `WEAVE_STORAGE_DRIVER` | `s3` (SeaweedFS endpoint) | `s3` (S3 또는 사내 스토리지) |
+| `WEAVE_STORAGE_DRIVER`, `WEAVE_S3_ENDPOINT`·`_PUBLIC_ENDPOINT`·`_REGION`·`_BUCKET`·`_ACCESS_KEY`·`_SECRET_KEY` | `s3` (SeaweedFS, 개발 기본값 있음) | `s3` (S3 또는 사내 스토리지). 개발용 키면 기동하지 않는다 |
 | `WEAVE_MAIL_DRIVER` | `smtp` (Mailpit) | `smtp` / `ses` |
 | `WEAVE_AUTH_OIDC_ISSUER` | Mock OAuth2 Server | Microsoft Entra ID (`https://login.microsoftonline.com/{tenant}/v2.0`) |
 | `WEAVE_SEARCH_DRIVER` | `postgres` | `postgres` → `meilisearch` |
-| `WEAVE_PUSH_VAPID_*` | 로컬 키 | 운영 키 |
+| `WEAVE_PUSH_DRIVER`, `WEAVE_PUSH_VAPID_PUBLIC_KEY`·`_PRIVATE_KEY`·`_SUBJECT` | `webpush` + 개발용 키(`.env.example`), 테스트 `memory` | 운영 키 필수(개발용 개인 키·memory면 기동하지 않는다) |
+| `WEAVE_EMAIL_UNSUBSCRIBE_SECRET` | 개발용 값 | 32자 이상 필수, 개발용 값이면 기동하지 않는다 (NOTI-06) |
+| `WEAVE_PUSH_ALLOWED_HOSTS` | 비우면 브라우저 푸시 서비스 기본 목록 | 같음 (사내 푸시 게이트웨이를 쓰면 추가) |
+| `WEAVE_PUBLIC_API_URL` | `http://localhost:4000/api/v1` | API 외부 주소 (아바타 URL) |
 | `WEAVE_DESKTOP_UPDATE_FEED` | `http://localhost:8090` | 사내 배포 서버 |
 | `WEAVE_TRUST_PROXY` | `false` | 프록시 홉 수(예: `1`) 또는 프록시 IP·CIDR 목록. `true`(모두 신뢰)는 받지 않는다 |
 | `WEAVE_JWT_SECRET` | `.env.example`의 개발용 값 | 비밀 저장소 값. 운영에서 개발용 값(`change-me` 포함)이면 기동하지 않는다 |
@@ -610,12 +666,19 @@ apps/web/src
 | 실시간 연결 상한 (4008) | `useSocketStatus` `displaced` | 사용자당 동시 연결 상한을 넘어 서버가 끊으면(4008) **자동으로 다시 붙지 않는다**(탭끼리 서로 끊는 루프 방지). 배너 + [다시 연결] |
 | 이모지 | 렌더링용 맵(빌드 생성, `virtual:emoji-chars`) / 선택기용 데이터(지연 로딩) | 06 §5.2 |
 | 빠른 전환기 최근 방문 | localStorage `weave:recent-visits:{uid}:{wid}` | 기기별 (backend 결정 6) |
+| 업로드 (FILE-01) | Zustand `stores/uploads.ts` (작성기 키 = 임시 저장 키) | 상태 머신 `queued → preparing → uploading(진행률, XHR PUT) → completing → done \| error \| canceled`(끝난 상태는 늦은 응답으로 바뀌지 않는다). 대화방을 옮겨도 계속된다. 보낼 때는 `done`인 파일만 `fileIds`로 대기열(IndexedDB)에 넣는다 — 업로드 중에는 전송 버튼을 끈다. 취소하면 붙지 않은 파일을 `DELETE`한다 |
+| 서명 URL (FILE-02/03) | 메모리 캐시 `lib/fileUrls.ts` (`fileId:variant:보기/다운로드`) | 같은 마이크로태스크의 요청을 `POST /files/urls` 한 번(최대 100개)으로 묶는다. `expiresAt` 30초 전까지 같은 URL을 다시 쓴다(브라우저 이미지 캐시가 맞는다). 화면에 남아 있으면 만료 전에 다시 받는다 |
+| 알림 권한·푸시 (NOTI-04) | `features/notifications` | 첫 진입에 묻지 않고 사이드바 배너 [알림 켜기]에서만 묻는다. `focus` 프레임에 `clientType`·`notifyPermission`을 싣고, 권한이 바뀌면(창이 다시 보일 때 확인) 다시 보낸다. ephemeral `notification` → Notification API(지금 보는 대화방이면 띄우지 않음, 클릭 → `?m=`/`?thread=`). 권한이 granted면 서비스 워커 `{BASE_PATH}/sw.js`(범위 `{BASE_PATH}/`)로 Web Push를 구독하고, 로그아웃 때 해지한다. 서비스 워커는 `registration.scope`로 주소를 만들고 열린 창에 `postMessage`로 이동을 맡긴다 |
+| 방해금지 (NOTI-05) | `MeDto.dndUntil`(세션) + 사용자 맵의 `dndUntil` | 프리셋 끝 시각은 클라이언트가 내 시간대로 계산(`lib/notify.ts`, "내일까지" = 내일 오전 9시). 응답 `activeUntil`을 바로 반영, 다른 사람은 `user.updated`. 끝나는 순간 다시 그린다 |
+| 검색 (SRCH) | URL `/w/:wid/search?q=&tab=&sort=` + TanStack Query(무한 페이지) | 상태는 검색어 문자열 하나다. 필터 UI는 `parseSearchQuery`로 읽고 `formatSearchQuery`로 다시 쓴다(양방향). 최근 검색어는 `GET /search/recent`(지울 때 캐시에서 바로 뺀다) |
 
 > 📝 **보정 (2026-12-08, M1 구현)**: 메시지 목록은 TanStack Query 대신 **Zustand 스토어**에 둔다. 실시간 이벤트·낙관적 항목·페이지 병합을 한 곳(`stores/workspace.ts`의 `reduceEvent`)에서 멱등하게 처리하기 위해서다. TanStack Query는 워크스페이스 목록, bootstrap, 채널 브라우저처럼 이벤트로 바뀌지 않는 조회에만 쓴다. 가상 스크롤(MSG-09)과 IndexedDB 대기열(RT-05)은 M1 잔여 작업에서 구현했다(아래 보정).
 > 📝 **보정 (2026-12-08, MSG-09 처음 위치)**: 처음 위치(새 메시지 구분선 가운데·링크 메시지 가운데·맨 아래)는 행 높이를 재는 동안 바뀌므로, 매 프레임 측정값으로 목표 offset을 다시 계산해 3프레임 연속 그대로일 때 확정한다. 확정 전에는 스크롤로 과거·최신을 불러오지 않고 자동 읽음 처리도 하지 않는다. WebSocket 연결 시도에는 세대 번호를 두어 `stop()`→`start()` 사이의 오래된 시도가 소켓을 만들지 않는다(StrictMode 이중 effect에서 연결 2개가 남던 문제).
 > 📝 **보정 (2026-12-08, MSG-09 가상 스크롤)**: TanStack Virtual로 메시지 행만 가상화한다(가변 높이, 실측). 과거 메시지가 위에 붙으면 화면 맨 위에 걸친 **메시지 행**(날짜 구분선·맨 위 안내 행 제외)을 기준으로 scrollTop을 옮겨 보던 자리를 유지한다. 행이 절대 위치라 날짜 구분선의 sticky가 동작하지 않으므로, 화면 맨 위 행의 날짜를 목록 위에 띄운다. 스크롤할 때마다 행이 DOM에 들어오므로 목록(`role="log"`)의 `aria-live`는 끄고, 새로 온 다른 사람 메시지는 목록 밖의 별도 알림 영역이 "이름: 내용"으로 읽는다. 측정(운영 빌드, 헤드리스 Chromium, 메시지 1만 건): 120px씩 스크롤 60fps(p95 20ms), DOM의 행 약 30개.
 > 📝 **보정 (2026-12-08, NOTI-01)**: `read_state.updated`는 권위 있는 값이라 클라이언트는 max가 아니라 그 값으로 덮어쓴다("여기부터 안 읽음으로 표시"는 뒤로 옮긴다). 로컬 낙관적 처리와 `/read` 응답만 앞으로 이동(max)이다.
 > 📝 **보정 (2026-12-08, 번들)**: 메시지 화면, 작성기(Tiptap·ProseMirror), 구문 강조(lowlight), 대화상자, 로그인 화면은 동적 import로 나눈다. 초기 청크에 남는 큰 것은 react-dom, react-router, zod(`@weave/shared` 배럴이 스키마를 모두 평가)다.
+> 📝 **보정 (2026-12-09, M3 디자인 검토)**: 드롭 영역은 작성기가 아니라 대화방 화면·스레드 패널 전체다(놓은 파일은 그 영역 작성기의 업로드로). 영역 밖에 놓은 파일은 브라우저가 열지 않게 막는다. 업로드 안내는 작성기마다 늘 있는 낭독 영역(거절 alert, 완료·실패 polite)으로 하고 진행률은 읽지 않는다. 개발용 하위 경로 실행에서는 웹이 서버가 준 스토리지·아바타 URL의 원점을 `{BASE_PATH}/s3`·`{BASE_PATH}/api/v1`로 바꾸고(`viaBasePath`, 루트 실행에서는 그대로), 프록시가 `/s3` 접두어를 뗀 뒤 내부 주소 기준으로 서명·만료를 검증하고 그대로 넘긴다. 서버 공개 주소(`.env`)는 바꾸지 않는다.
+> 📝 **보정 (2026-12-09, M3 웹)**: 검색창 단축키는 데스크톱 `Ctrl/Cmd+F`, 웹은 브라우저 찾기와 겹치지 않게 `Ctrl/Cmd+Shift+F`. 이메일 수신 거부 페이지(`/unsubscribe/:token`)는 로그인 없이 열리고, 메일 보안 검사기가 링크를 미리 열어도 꺼지지 않도록 버튼을 눌러야 `POST`한다. 라이트박스·PDF/동영상 미리보기·검색 화면·알림 설정은 지연 로딩한다.
 > 📝 **보정**: 기록된 이벤트는 개인 이벤트까지 모두 `ws:{wid}`로 발행한다. 워크스페이스 seq가 한 채널에서 연속이어야 Gateway가 구멍을 검사할 수 있기 때문이다 (§7.4).
 
 ---
@@ -658,7 +721,7 @@ apps/web/src
 |---|---|
 | 메시지 전달 p95 ≤ 300ms | REST 처리(~50ms) → 커밋 → Redis PUBLISH → Gateway 필터 → 전송. DB 왕복을 최소화하고, 알림 계산은 Worker로 넘긴다 |
 | 채널 진입 p95 ≤ 500ms | `(channel_id, seq)` 인덱스, 50개 페이지, bootstrap 캐시, 이미 방문한 채널은 Query 캐시로 즉시 표시 |
-| 검색 p95 ≤ 1s (100만 건) | pg_bigm GIN 인덱스 + `workspace_id`, 채널 조건 + LIMIT. 넘으면 Meilisearch로 전환 |
+| 검색 p95 ≤ 1s (100만 건) | pg_bigm GIN 인덱스 + `workspace_id`, 채널 조건 + LIMIT, 3초 statement_timeout. 측정 p95 649ms(최악 "배포" 815ms, M3 QA). 넘으면 Meilisearch로 전환 |
 | 동시 접속 2,000명 | Gateway 2대(각 1만 연결 이상 처리 가능), 상태 없는 API 2대 이상 |
 | 재연결 시 유실 없음 | events 로그 + 커서 + Gateway의 구멍 감지·보충 + `/sync` + resync 폴백 |
 
@@ -708,5 +771,5 @@ apps/web/src
 ---
 
 ## 16. 다음 단계
-- `05-erd.md`: 전체 테이블, 컬럼, 인덱스, 제약 조건 (§5의 결정 반영)
-- `06-design-system.md`: 자체 브랜드, 컬러·타이포 토큰, 핵심 컴포넌트
+- M1·M2·M3 완료(진행 표는 00). 다음은 M4 데스크톱(DESK-01~06): §3.2 데스크톱 구조, `focus.clientType=desktop` 알림 우선순위(§8.5 4단계)를 실제 앱으로 확인한다.
+- 그다음 ADM(WS-04~06, ADM-01~04)에서 `member.deactivated`·`workspace.updated` 이벤트와 `/workspaces/{wid}/members` 계열 엔드포인트를 만든다.

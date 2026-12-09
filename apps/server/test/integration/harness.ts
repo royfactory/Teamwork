@@ -13,7 +13,7 @@ import { createGatewayServer } from '../../src/roles/gateway.js';
 import { WRITE_LIMITS } from '../../src/common/rate-limit/rate-limit.js';
 import { createJobRunner } from '../../src/roles/worker.js';
 import type { JobRunner } from '../../src/jobs/runner.js';
-import type { MemoryMailProvider } from '@weave/providers';
+import type { MemoryMailProvider, MemoryPushProvider, StorageProvider } from '@weave/providers';
 
 export const PASSWORD = 'weave-dev-1234';
 export const ORIGIN = 'http://localhost:5173';
@@ -28,16 +28,49 @@ export interface Harness {
   jobs: JobRunner;
   /** WEAVE_MAIL_DRIVER=memory: 보낸 메일 */
   mail: MemoryMailProvider;
+  /** WEAVE_PUSH_DRIVER=memory: 보낸 Web Push */
+  push: MemoryPushProvider;
+  /** SeaweedFS (infra와 같은 이미지) */
+  storage: StorageProvider;
   close(): Promise<void>;
 }
 
 /** PG(+pg_bigm) + Redis 컨테이너 → 마이그레이션 → 시드(더미 계정 30명) → API·Gateway 기동 */
+const SEAWEEDFS_IMAGE = 'chrislusf/seaweedfs:4.57';
+const S3_KEYS = { accessKey: 'test-key', secretKey: 'test-secret-value' };
+
 export async function startHarness(): Promise<Harness> {
-  const [pg, redis] = await Promise.all([
+  const [pg, redis, s3] = await Promise.all([
     startPostgres(),
     new GenericContainer('redis:7.4.7-alpine')
       .withExposedPorts(6379)
       .withWaitStrategy(Wait.forLogMessage(/Ready to accept connections/))
+      .start(),
+    new GenericContainer(SEAWEEDFS_IMAGE)
+      .withCopyContentToContainer([
+        {
+          content: JSON.stringify({
+            identities: [
+              {
+                name: 'test',
+                credentials: [S3_KEYS],
+                actions: ['Admin', 'Read', 'Write', 'List', 'Tagging'],
+              },
+            ],
+          }),
+          target: '/etc/seaweedfs/s3.json',
+        },
+      ])
+      .withCommand([
+        'server',
+        '-dir=/data',
+        '-s3',
+        '-s3.port=8333',
+        '-s3.config=/etc/seaweedfs/s3.json',
+        '-ip.bind=0.0.0.0',
+      ])
+      .withExposedPorts(8333)
+      .withWaitStrategy(Wait.forListeningPorts())
       .start(),
   ]);
   const config = loadConfig({
@@ -48,6 +81,13 @@ export async function startHarness(): Promise<Harness> {
     WEAVE_WEB_ORIGIN: ORIGIN,
     WEAVE_LOG_LEVEL: 'silent',
     WEAVE_MAIL_DRIVER: 'memory',
+    WEAVE_PUSH_DRIVER: 'memory',
+    // 테스트 푸시 서비스 호스트 (memory 드라이버라 실제로 연결하지 않는다)
+    WEAVE_PUSH_ALLOWED_HOSTS: 'push.example',
+    WEAVE_S3_ENDPOINT: `http://${s3.getHost()}:${s3.getMappedPort(8333)}`,
+    WEAVE_S3_BUCKET: 'weave-test',
+    WEAVE_S3_ACCESS_KEY: S3_KEYS.accessKey,
+    WEAVE_S3_SECRET_KEY: S3_KEYS.secretKey,
   });
   const conn = createConnections(config);
   await runMigrations(conn.pool);
@@ -61,6 +101,16 @@ export async function startHarness(): Promise<Harness> {
   await new Promise<void>((r) => gateway.server.listen(0, '127.0.0.1', r));
   const port = (gateway.server.address() as AddressInfo).port;
   const worker = createJobRunner({ ...ctx, logger: createLogger('worker', 'silent') });
+  // S3 게이트웨이가 뜰 때까지 버킷 만들기를 다시 시도한다
+  for (let i = 0; ; i++) {
+    try {
+      await worker.storage.ensureBucket([ORIGIN]);
+      break;
+    } catch (err) {
+      if (i > 60) throw err;
+      await sleep(500);
+    }
+  }
   worker.runner.start();
   return {
     config,
@@ -70,12 +120,14 @@ export async function startHarness(): Promise<Harness> {
     gatewayUrl: `ws://127.0.0.1:${port}/ws`,
     jobs: worker.runner,
     mail: worker.mail as MemoryMailProvider,
+    push: worker.push as MemoryPushProvider,
+    storage: worker.storage,
     async close() {
       await worker.runner.stop();
       await gateway.close();
       await app.close();
       await conn.close();
-      await Promise.all([(pg.container as StartedTestContainer).stop(), redis.stop()]);
+      await Promise.all([(pg.container as StartedTestContainer).stop(), redis.stop(), s3.stop()]);
     },
   };
 }

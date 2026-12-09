@@ -3,3 +3,7 @@ export const CONFIG = Symbol('CONFIG');
 export const CONNECTIONS = Symbol('CONNECTIONS');
 export const DB = Symbol('DB');
 export const VERSION = Symbol('VERSION');
+/** @weave/providers StorageProvider (FILE-01, AUTH-06) */
+export const STORAGE = Symbol('STORAGE');
+/** @weave/providers PushProvider (NOTI-04, 구독 endpoint 검증) */
+export const PUSH = Symbol('PUSH');

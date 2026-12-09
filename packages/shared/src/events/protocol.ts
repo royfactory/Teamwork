@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LIMITS } from '../constants/limits.js';
+import { NotificationPayload } from '../schemas/notifications.js';
 import { PresenceState } from '../schemas/presence.js';
 
 // WebSocket 프레임 (04 §7.2). 서버 → 클라이언트 이벤트 본문 타입은 catalog.ts의 WeaveEvent
@@ -32,6 +33,10 @@ const Focus = z.object({
   state: z.enum(['active', 'idle', 'hidden']),
   wid: z.uuid().nullable().optional(),
   channelId: z.uuid().nullable().optional(),
+  /** NOTI-04 알림을 띄울 한 곳을 고를 때 쓴다 (데스크톱 > 웹). 없으면 web으로 본다 */
+  clientType: z.enum(['web', 'desktop']).optional(),
+  /** NOTI-04 이 클라이언트의 OS 알림 권한. granted가 아니면 이 연결에는 notification을 보내지 않는다 */
+  notifyPermission: z.enum(['granted', 'denied', 'default']).optional(),
 });
 
 /** 클라이언트 → 서버 프레임 (04 §7.2) */
@@ -54,13 +59,18 @@ export const EPHEMERAL_PAYLOADS = {
   }),
   /** PRES-01 presence.watch 중인 사용자의 상태 변화 (+ watch 직후 현재 상태 1회) */
   presence: z.object({ userId: z.uuid(), presence: PresenceState }),
+  /**
+   * NOTI-04 띄울 알림 (그 사용자의 연결 중 한 곳에만). wid는 알림의 워크스페이스.
+   * 받은 클라이언트는 OS 알림을 띄우고, 누르면 data.channelId / messageId로 이동한다
+   */
+  notification: NotificationPayload,
 } as const;
 export type EphemeralType = keyof typeof EPHEMERAL_PAYLOADS;
 export type EphemeralPayload<T extends EphemeralType> = z.infer<(typeof EPHEMERAL_PAYLOADS)[T]>;
 export type EphemeralFrame = {
   [T in EphemeralType]: {
     t: 'ephemeral';
-    /** typing은 워크스페이스 범위, presence는 사용자 단위라 null */
+    /** typing·notification은 그 워크스페이스, presence는 사용자 단위라 null */
     wid: string | null;
     type: T;
     data: EphemeralPayload<T>;

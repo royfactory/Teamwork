@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LIMITS } from '../constants/limits.js';
 import { Doc, EmojiShortcode } from './doc.js';
+import { FileDto } from './files.js';
 
 /**
  * MSG-07 메시지에 붙은 리액션 요약 (이모지별 1개).
@@ -42,6 +43,11 @@ export const MessageDto = z.object({
    * 이벤트(message.created/updated)에는 없다 — 클라이언트는 기존 값을 유지하고 reaction.* 이벤트로 고친다
    */
   reactions: z.array(ReactionSummaryDto).max(LIMITS.reactionMaxDistinctEmoji).optional(),
+  /**
+   * FILE-01 첨부 (순서대로, 최대 10개). REST 응답과 message.created/updated 이벤트 모두에 있다(없으면 첨부 없음).
+   * 첨부의 처리 상태가 바뀌거나(processing → ready/failed) 첨부를 지우면 message.updated로 다시 온다
+   */
+  files: z.array(FileDto).max(LIMITS.filesPerMessage).optional(),
   editedAt: z.iso.datetime().nullable(),
   deletedAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(),
@@ -76,10 +82,19 @@ export const SendMessageBody = z
     threadRootId: z.uuid().optional(),
     /** THR-03 "채널에도 보내기". threadRootId가 있을 때만 */
     alsoSendToChannel: z.boolean().optional(),
+    /**
+     * FILE-01 첨부할 파일 (POST /files로 올린 내 파일, 업로드 완료(processing 또는 ready), 아직 어디에도 안 붙음).
+     * 파일만 보낼 때는 contentJson에 빈 문단 하나(`{type:'doc',content:[{type:'paragraph'}]}`)를 보낸다
+     */
+    fileIds: z.array(z.uuid()).max(LIMITS.filesPerMessage).optional(),
   })
   .refine((b) => !b.alsoSendToChannel || !!b.threadRootId, {
     message: '채널에도 보내기는 스레드 답글에만 쓸 수 있습니다',
     path: ['alsoSendToChannel'],
+  })
+  .refine((b) => !b.fileIds || new Set(b.fileIds).size === b.fileIds.length, {
+    message: '같은 파일을 두 번 붙일 수 없습니다',
+    path: ['fileIds'],
   });
 export type SendMessageBody = z.infer<typeof SendMessageBody>;
 

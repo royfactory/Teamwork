@@ -3,12 +3,14 @@ import type {
   WeaveEvent,
   BootstrapResponse,
   DraftDto,
+  FileDto,
   ListRepliesResponse,
   MessageDto,
   SidebarChannelDto,
   ThreadFollowDto,
   UserDto,
 } from '@weave/shared';
+import { LIMITS } from '@weave/shared';
 import { create } from 'zustand';
 import {
   applyReaction,
@@ -42,6 +44,8 @@ export interface PendingMessage {
   alsoSendToChannel?: boolean;
   /** 서버가 거절한 이유 (화면 문구). 네트워크 오류면 없다 */
   error?: string;
+  /** FILE-01 업로드가 끝난 첨부 (보내는 동안 카드로 보여준다) */
+  files?: FileDto[];
 }
 export interface ChannelMessages {
   /** seq 오름차순, 서버에서 확정된 메시지 */
@@ -71,6 +75,8 @@ export interface WorkspaceState {
   drafts: Record<string, DraftDto>;
   /** PRES-01 수동 자리비움 */
   manualAway: boolean;
+  /** FILE-01 업로드 크기 한도 (bootstrap.limits, 없으면 기본 100MB) */
+  maxFileSizeMb: number;
 }
 
 interface Store {
@@ -433,6 +439,7 @@ export const useWorkspaces = create<Store>((set) => ({
               (b.drafts ?? []).map((d) => [draftKey(d.channelId, d.threadRootId), d]),
             ),
             manualAway: b.me.manualAway ?? false,
+            maxFileSizeMb: b.limits?.maxFileSizeMb ?? LIMITS.fileMaxSizeMbDefault,
           },
         },
       };

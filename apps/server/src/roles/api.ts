@@ -5,7 +5,10 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { AppModule } from '../app.module.js';
 import type { Config } from '../config.js';
+import { loggableError } from '../common/errors/loggable.js';
 import { redactUrl } from '../common/infra/logger.js';
+import { createStorage, storageCorsOrigins } from '../common/infra/providers.js';
+import { configureAvatarUrls } from '../modules/users/avatar-url.js';
 import type { RoleContext } from './context.js';
 
 /** 홉 수는 "가장 가까운 n개 홉을 신뢰"하는 함수로 바꾼다 (Nest 어댑터 타입이 숫자를 받지 않는다) */
@@ -15,6 +18,7 @@ function toTrustProxy(v: Config['WEAVE_TRUST_PROXY']) {
 
 /** API 앱 생성 (실행과 통합 테스트가 같이 쓴다) */
 export async function createApiApp({ config, connections, version, logger }: RoleContext) {
+  configureAvatarUrls(config.WEAVE_PUBLIC_API_URL, config.WEAVE_JWT_SECRET);
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule.register(config, connections, version),
     new FastifyAdapter({
@@ -62,6 +66,13 @@ export async function createApiApp({ config, connections, version, logger }: Rol
 }
 
 export async function startApi(ctx: RoleContext) {
+  // 개발: 버킷과 브라우저 직접 업로드용 CORS를 맞춘다 (운영은 스토리지 쪽 설정으로)
+  if (ctx.config.NODE_ENV !== 'production')
+    await createStorage(ctx.config)
+      .ensureBucket(storageCorsOrigins(ctx.config))
+      .catch((err: unknown) =>
+        ctx.logger.warn({ err: loggableError(err) }, 'storage bucket/cors setup skipped'),
+      );
   const app = await createApiApp(ctx);
   app.enableShutdownHooks();
   await app.listen(ctx.config.WEAVE_API_PORT, '0.0.0.0');

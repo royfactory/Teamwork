@@ -1,0 +1,21 @@
+import { chromium } from 'playwright';
+import { pathToFileURL } from 'node:url';
+const b = await chromium.launch();
+const p = await b.newPage({ viewport: { width: 794, height: 1123 } });
+await p.emulateMedia({ media: 'print' });
+await p.goto(pathToFileURL(process.argv[2]).href);
+await p.evaluate(() => window.__ready);
+const shot = async (sel, name) => {
+  const el = await p.$(sel);
+  await el.screenshot({ path: `.out/${name}.png` });
+};
+await shot('.summary', 'summary');
+await p.screenshot({ path: '.out/cover.png' });
+const merm = await p.$('pre.mermaid');
+if (merm) await merm.screenshot({ path: '.out/mermaid.png' });
+const t = await p.$('#doc-03 table');
+if (t) await t.screenshot({ path: '.out/table.png' });
+const ch = await p.$('#doc-03');
+const box = await ch.boundingBox();
+await p.screenshot({ path: '.out/ch03.png', clip: { x: 0, y: box.y, width: 794, height: 1100 } });
+await b.close();

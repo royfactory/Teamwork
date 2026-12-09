@@ -9,8 +9,8 @@ import {
   type Editor,
   type FormatKind,
 } from '@weave/editor';
-import { docMentions, LIMITS, type ChannelDto, type Doc } from '@weave/shared';
-import { Button, Checkbox, Dialog, IconButton, TextField, Toolbar } from '@weave/ui';
+import { docMentions, LIMITS, type ChannelDto, type Doc, type FileDto } from '@weave/shared';
+import { Button, Checkbox, Dialog, FileCard, IconButton, TextField, Toolbar } from '@weave/ui';
 import {
   Bold,
   Code,
@@ -18,6 +18,7 @@ import {
   Link2,
   List,
   ListOrdered,
+  Paperclip,
   SendHorizontal,
   Smile,
   SquareCode,
@@ -27,7 +28,8 @@ import { api } from '../../api/client';
 import { errorText } from '../../i18n';
 import { emojiChar } from '../../lib/emoji';
 import { displayName } from '../../lib/names';
-import { useWorkspaces } from '../../stores/workspace';
+import { draftKey, useWorkspaces } from '../../stores/workspace';
+import { uploadSummary, useUploads } from '../../stores/uploads';
 import {
   renderSuggestions,
   TypingIndicator,
@@ -36,7 +38,7 @@ import {
   useTypingSender,
 } from './composerFeatures';
 import { EmojiPickerPopover } from './EmojiPickerPopover';
-import { useCallback, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { t, type MessageKey } from '../../i18n';
 
 const MOD =
@@ -72,7 +74,7 @@ export function ComposerBox({
 }: {
   ariaLabel: string;
   placeholder: string;
-  onSend: (doc: Doc, opts: { alsoSendToChannel: boolean }) => void;
+  onSend: (doc: Doc, opts: { alsoSendToChannel: boolean; files: FileDto[] }) => void;
   onArrowUpEmpty?: () => void;
   editorRef?: (e: Editor | null) => void;
   wid: string;
@@ -98,8 +100,20 @@ export function ComposerBox({
   const [problem, setProblem] = useState<ComposerProblem | undefined>(undefined);
   const [linkOpen, setLinkOpen] = useState(false);
   const fmt = useFormatState(editor);
+  // FILE-01 첨부: 작성기별 업로드 (대화방을 옮겨도 계속된다)
+  const uploadKey = draftKey(channel.id, threadRootId);
+  const uploads = useUploads((s) => s.byKey[uploadKey]);
+  const maxMb = useWorkspaces((s) => s.byWs[wid]?.maxFileSizeMb ?? LIMITS.fileMaxSizeMbDefault);
+  const { busy: uploading, files: readyFiles } = uploadSummary(uploads);
+  const fileInput = useRef<HTMLInputElement>(null);
+  // 거절 이유는 작성기의 live 영역(alert)이 알린다
+  const addFiles = (list: File[]) => {
+    if (list.length) useUploads.getState().add(wid, uploadKey, list, maxMb);
+  };
   const tooLong = length > LIMITS.messageMaxLength;
-  const canSend = length > 0 && !tooLong && !problem;
+  const hasContent = length > 0 || readyFiles.length > 0;
+  // 업로드 중에는 보내지 않는다 (끝난 fileIds만 대기열에 넣는다)
+  const canSend = hasContent && !uploading && !tooLong && !problem;
 
   const onEditor = useCallback(
     (e: Editor | null) => {
@@ -109,7 +123,9 @@ export function ComposerBox({
     [editorRef],
   );
   const deliver = (doc: Doc) => {
-    onSend(doc, { alsoSendToChannel: alsoSend });
+    const files = uploadSummary(useUploads.getState().byKey[uploadKey]).files;
+    onSend(doc, { alsoSendToChannel: alsoSend, files });
+    useUploads.getState().clear(uploadKey);
     draft.sent();
     setLength(0);
     setProblem(undefined);
@@ -117,6 +133,10 @@ export function ComposerBox({
   };
   /** false를 돌려주면 입력창을 비우지 않는다(확인 대화상자를 거칠 때) */
   const submit = (doc: Doc): boolean | void => {
+    if (uploadSummary(useUploads.getState().byKey[uploadKey]).busy) {
+      setNotice(t('file.waitUpload'));
+      return false;
+    }
     const m = docMentions(doc);
     // 서버는 사람 멘션 100명 초과를 400으로 거절한다 → 보내기 전에 막는다
     if (m.userIds.length > LIMITS.mentionTargetsMax) {
@@ -153,7 +173,8 @@ export function ComposerBox({
       .run();
 
   return (
-    <div className="rounded-lg border border-line-strong bg-canvas focus-within:border-fg-subtle">
+    <div className="relative rounded-lg border border-line-strong bg-canvas focus-within:border-fg-subtle">
+      <UploadLiveRegion uploadKey={uploadKey} />
       <Toolbar
         label={t('composer.format')}
         className="rounded-t-lg border-b border-line bg-subtle px-1 py-0.5"
@@ -218,6 +239,8 @@ export function ComposerBox({
           draft.onChange(doc);
         }}
         onSubmit={submit}
+        onFiles={addFiles}
+        allowEmptySubmit={readyFiles.length > 0 && !uploading}
         {...(onArrowUpEmpty ? { onArrowUpEmpty } : {})}
         suggest={suggest}
         renderSuggestions={renderSuggestions}
@@ -236,7 +259,69 @@ export function ComposerBox({
           }
         }}
       />
+      {uploads && uploads.length > 0 && (
+        <ul
+          aria-label={t('file.attachments')}
+          className="flex flex-wrap gap-2 border-t border-line px-3 py-2"
+        >
+          {uploads.map((u) => (
+            <li key={u.key} className="w-full max-w-[280px]">
+              <FileCard
+                name={u.name}
+                mime={u.mime}
+                size={u.size}
+                {...(u.state === 'error'
+                  ? {
+                      status: t('file.uploadFailed', { reason: uploadError(u.error) }),
+                      error: true,
+                      actions: (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => useUploads.getState().retry(wid, uploadKey, u.key)}
+                          aria-label={t('file.retryNamed', { name: u.name })}
+                        >
+                          {t('common.retry')}
+                        </Button>
+                      ),
+                    }
+                  : u.state === 'done'
+                    ? {}
+                    : {
+                        progress: u.progress,
+                        progressLabel: t('file.uploading'),
+                        status: t('file.uploading'),
+                      })}
+                onCancel={() => useUploads.getState().remove(wid, uploadKey, u.key)}
+                cancelLabel={
+                  u.state === 'done' || u.state === 'error'
+                    ? t('file.detach')
+                    : t('file.cancelUpload')
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="flex items-center gap-3 border-t border-line bg-subtle px-3 py-1 text-xs text-fg-subtle">
+        <IconButton
+          label={t('file.attach')}
+          icon={<Paperclip size={15} />}
+          onClick={() => fileInput.current?.click()}
+          className="-ml-1.5"
+        />
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          tabIndex={-1}
+          aria-hidden
+          onChange={(e) => {
+            addFiles(Array.from(e.target.files ?? []));
+            e.target.value = '';
+          }}
+        />
         {threadRootId && isChannel ? (
           <Checkbox
             className="min-w-0 flex-1 text-xs"
@@ -260,7 +345,7 @@ export function ComposerBox({
         <Button
           size="sm"
           disabled={!canSend}
-          onClick={() => editor && submitComposer(editor, submit)}
+          onClick={() => editor && submitComposer(editor, submit, readyFiles.length > 0)}
         >
           <SendHorizontal size={14} aria-hidden />
           {t('composer.send')}
@@ -295,6 +380,44 @@ export function ComposerBox({
       </Dialog>
     </div>
   );
+}
+
+/**
+ * FILE-01 작성기마다 늘 있는 낭독 영역: 거절은 alert, 완료·실패는 polite. 진행률은 읽지 않는다.
+ * 영역이 처음부터 DOM에 있어야 스크린리더가 바뀐 내용을 읽는다
+ */
+function UploadLiveRegion({ uploadKey }: { uploadKey: string }) {
+  const n = useUploads((s) => s.notices[uploadKey]);
+  return (
+    <>
+      <div role="alert">
+        {n?.kind === 'alert' && (
+          <div
+            key={n.id}
+            className="flex items-center gap-2 border-b border-line bg-highlight px-3 py-1.5 text-sm text-fg"
+          >
+            <span className="flex-1">{n.text}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => useUploads.getState().dismiss(uploadKey)}
+            >
+              {t('common.close')}
+            </Button>
+          </div>
+        )}
+      </div>
+      <p role="status" className="sr-only">
+        {n?.kind === 'polite' ? <span key={n.id}>{n.text}</span> : null}
+      </p>
+    </>
+  );
+}
+
+function uploadError(code: string | null): string {
+  if (code === 'FILE_TOO_LARGE') return t('error.FILE_TOO_LARGE');
+  if (code === 'FILE_TYPE_NOT_ALLOWED') return t('error.FILE_TYPE_NOT_ALLOWED');
+  return t('file.uploadRetry');
 }
 
 /** MSG-02 링크 넣기: http/https/mailto만. 비우고 적용하면 링크를 지운다 */

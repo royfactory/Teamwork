@@ -4,6 +4,15 @@ import { z } from 'zod';
 // 환경변수는 여기서만 읽고 검증한다. 다른 곳에서 process.env를 직접 읽지 않는다.
 const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
 
+/** 개발용 기본값 (.env.example과 같다). 운영에서 이 값이면 기동하지 않는다 */
+export const DEV_S3 = { accessKey: 'weave-dev', secretKey: 'weave-dev-secret' } as const;
+export const DEV_VAPID = {
+  publicKey:
+    'BGitOgsd9XMaV2I0OSvtF5nf-gAUQMY8ifd9G1umDuWms4nFbE1icbUuucNZKs2WhaYRLP8yNXfMWPU-1N21X_M',
+  privateKey: 'azTbWQFs9BQ7CpBL9FmmZiKweASMi2yqg--xm2_R0ro',
+} as const;
+export const DEV_UNSUBSCRIBE_SECRET = 'weave-dev-unsubscribe-secret-change-me-0123';
+
 /** .env.example에 있는 개발용 JWT 키. 운영에서 이 값이면 기동하지 않는다 */
 export const DEV_JWT_SECRET = 'weave-dev-jwt-secret-change-me-0123456789';
 
@@ -76,15 +85,54 @@ const Env = z.object({
   WEAVE_INVITE_EMAIL_DOMAINS: z.string().optional(),
   /** 리버스 프록시 신뢰: false(기본) | 홉 수 | IP·CIDR 목록 */
   WEAVE_TRUST_PROXY: TrustProxy.default(false),
+  /** API의 외부 주소 (아바타 URL처럼 API가 직접 내려주는 절대 URL). 기본 http://localhost:{API_PORT}/api/v1 */
+  WEAVE_PUBLIC_API_URL: z.url().optional(),
+  /** StorageProvider (02 §5): 개발은 SeaweedFS(S3 호환, path-style) */
+  WEAVE_STORAGE_DRIVER: z.enum(['s3']).default('s3'),
+  WEAVE_S3_ENDPOINT: z.url().default('http://localhost:8333'),
+  /** 브라우저가 업로드·다운로드할 때 쓰는 스토리지 주소 (서명 URL의 호스트). 없으면 WEAVE_S3_ENDPOINT */
+  WEAVE_S3_PUBLIC_ENDPOINT: z.url().optional(),
+  WEAVE_S3_REGION: z.string().default('us-east-1'),
+  WEAVE_S3_BUCKET: z.string().min(3).default('weave-dev'),
+  WEAVE_S3_ACCESS_KEY: z.string().min(1).default(DEV_S3.accessKey),
+  WEAVE_S3_SECRET_KEY: z.string().min(1).default(DEV_S3.secretKey),
+  /** PushProvider (NOTI-04): 개발 webpush(로컬 VAPID 키), 테스트 memory */
+  WEAVE_PUSH_DRIVER: z.enum(['webpush', 'memory']).default('webpush'),
+  WEAVE_PUSH_VAPID_PUBLIC_KEY: z.string().min(40).default(DEV_VAPID.publicKey),
+  WEAVE_PUSH_VAPID_PRIVATE_KEY: z.string().min(20).default(DEV_VAPID.privateKey),
+  WEAVE_PUSH_VAPID_SUBJECT: z
+    .string()
+    .regex(/^(mailto:|https:\/\/)/)
+    .default('mailto:no-reply@sae-a.test'),
+  /**
+   * NOTI-04 Web Push endpoint 호스트 허용 목록 (쉼표, `*.`은 하위 호스트). 비우면 기본 브라우저 푸시 서비스
+   * (fcm.googleapis.com, *.push.services.mozilla.com, *.notify.windows.com, web.push.apple.com …)
+   */
+  WEAVE_PUSH_ALLOWED_HOSTS: z
+    .string()
+    .default('')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.string().regex(/^(\*\.)?[a-z0-9.-]+$/, '호스트 이름이어야 합니다'))),
+  /** NOTI-06 이메일 수신 거부 링크 HMAC 키 (32자 이상). 운영 필수 */
+  WEAVE_EMAIL_UNSUBSCRIBE_SECRET: z.string().min(32).default(DEV_UNSUBSCRIBE_SECRET),
 });
 export type Config = Omit<
   z.infer<typeof Env>,
-  'WEAVE_AUTH_PASSWORD_LOGIN' | 'WEAVE_COOKIE_SECURE' | 'WEAVE_INVITE_EMAIL_DOMAINS'
+  | 'WEAVE_AUTH_PASSWORD_LOGIN'
+  | 'WEAVE_COOKIE_SECURE'
+  | 'WEAVE_INVITE_EMAIL_DOMAINS'
+  | 'WEAVE_PUBLIC_API_URL'
 > & {
   WEAVE_AUTH_PASSWORD_LOGIN: boolean;
   WEAVE_COOKIE_SECURE: boolean;
   /** 소문자, 중복 제거 */
   WEAVE_INVITE_EMAIL_DOMAINS: string[];
+  WEAVE_PUBLIC_API_URL: string;
 };
 
 const DOMAIN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/;
@@ -120,6 +168,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
           : '운영에서는 초대를 허용할 사내 도메인을 지정해야 합니다'
       }`,
     );
+  if (prod) {
+    const devValues = [
+      ['WEAVE_S3_ACCESS_KEY', c.WEAVE_S3_ACCESS_KEY === DEV_S3.accessKey],
+      ['WEAVE_S3_SECRET_KEY', c.WEAVE_S3_SECRET_KEY === DEV_S3.secretKey],
+      ['WEAVE_PUSH_VAPID_PRIVATE_KEY', c.WEAVE_PUSH_VAPID_PRIVATE_KEY === DEV_VAPID.privateKey],
+      [
+        'WEAVE_EMAIL_UNSUBSCRIBE_SECRET',
+        c.WEAVE_EMAIL_UNSUBSCRIBE_SECRET === DEV_UNSUBSCRIBE_SECRET ||
+          /change-me/i.test(c.WEAVE_EMAIL_UNSUBSCRIBE_SECRET),
+      ],
+      ['WEAVE_PUSH_DRIVER', c.WEAVE_PUSH_DRIVER === 'memory'],
+    ].filter(([, bad]) => bad);
+    if (devValues.length > 0)
+      throw new Error(
+        `환경변수가 올바르지 않습니다 (.env.example 참고):\n${devValues
+          .map(([k]) => `  - ${String(k)}: 운영에서 개발·테스트용 값을 쓸 수 없습니다`)
+          .join('\n')}`,
+      );
+  }
   if (prod && c.WEAVE_MAIL_DRIVER === 'memory')
     throw new Error(
       '환경변수가 올바르지 않습니다 (.env.example 참고):\n  - WEAVE_MAIL_DRIVER: 운영에서 memory는 쓸 수 없습니다',
@@ -129,5 +196,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     WEAVE_AUTH_PASSWORD_LOGIN: c.WEAVE_AUTH_PASSWORD_LOGIN ?? !prod,
     WEAVE_COOKIE_SECURE: c.WEAVE_COOKIE_SECURE ?? prod,
     WEAVE_INVITE_EMAIL_DOMAINS: inviteDomains,
+    WEAVE_PUBLIC_API_URL: c.WEAVE_PUBLIC_API_URL ?? `http://localhost:${c.WEAVE_API_PORT}/api/v1`,
   };
 }

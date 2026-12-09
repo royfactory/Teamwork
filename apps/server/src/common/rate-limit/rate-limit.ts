@@ -42,6 +42,18 @@ export const WRITE_LIMITS = {
   'invite-create': [20, 3600],
   /** WS-03 초대 확인·수락 (토큰 추측 방지) */
   'invite-accept': [30, 60],
+  /** FILE-01 업로드 준비 */
+  'file-upload': [60, 60],
+  /** FILE-02/03 서명 URL 발급 */
+  'file-urls': [120, 60],
+  /** AUTH-06 아바타 바꾸기 */
+  avatar: [10, 3600],
+  /** SRCH-01 검색 */
+  search: [60, 60],
+  /** NOTI-04 Web Push 구독 */
+  'push-subscribe': [20, 3600],
+  /** NOTI-06 수신 거부 (토큰 추측 방지, IP 기준) */
+  unsubscribe: [30, 60],
   /** PRES-01, PRES-03 상태·자리비움 */
   'presence-update': [30, 60],
 } as const satisfies Record<string, readonly [number, number]>;

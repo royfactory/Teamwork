@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MeDto, SessionDto, UpdateMeBody } from '@weave/shared';
 import {
-  Avatar,
   Button,
   Dialog,
   Select,
@@ -13,7 +12,14 @@ import {
   TextField,
 } from '@weave/ui';
 import { Monitor, Globe } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useMemo, useState, type FormEvent } from 'react';
+import { AvatarEditor } from './AvatarEditor';
+
+const NotificationSettings = lazy(() =>
+  import('../notifications/NotificationSettings').then((m) => ({
+    default: m.NotificationSettings,
+  })),
+);
 import { api } from '../../api/client';
 import { errorText, t } from '../../i18n';
 import { browserTimeZone, describeUserAgent, fullLabel, timeZones } from '../../lib/format';
@@ -22,13 +28,21 @@ import { qk } from '../shell/useWorkspaceData';
 
 type Notice = { ok: boolean; text: string } | null;
 
-/** 설정: 프로필(AUTH-06), 보안 > 로그인된 기기(AUTH-05) */
+export type SettingsTab = 'profile' | 'notifications' | 'security';
+
+/** 설정: 프로필(AUTH-06), 알림(NOTI-03~05, 이 워크스페이스), 보안 > 로그인된 기기(AUTH-05) */
 export function SettingsDialog({
   open,
   onOpenChange,
+  wid,
+  workspaceName,
+  initialTab = 'profile',
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
+  wid: string;
+  workspaceName: string;
+  initialTab?: SettingsTab;
 }) {
   const me = useSession((s) => s.me);
   return (
@@ -40,13 +54,19 @@ export function SettingsDialog({
       size="md"
     >
       {me ? (
-        <Tabs defaultValue="profile">
+        <Tabs defaultValue={initialTab}>
           <TabsList label={t('settings.tabs')}>
             <TabsTrigger value="profile">{t('settings.profile')}</TabsTrigger>
+            <TabsTrigger value="notifications">{t('settings.notifications')}</TabsTrigger>
             <TabsTrigger value="security">{t('settings.security')}</TabsTrigger>
           </TabsList>
           <TabsContent value="profile">
             <ProfileForm me={me} />
+          </TabsContent>
+          <TabsContent value="notifications">
+            <Suspense fallback={<Spinner label={t('common.loading')} />}>
+              <NotificationSettings wid={wid} workspaceName={workspaceName} />
+            </Suspense>
           </TabsContent>
           <TabsContent value="security">
             <Sessions timeZone={me.timezone} />
@@ -71,7 +91,7 @@ function NoticeLine({ notice }: { notice: Notice }) {
   );
 }
 
-/** AUTH-06 이름·표시 이름·직함·시간대 (아바타 업로드는 FILE과 함께 M3) */
+/** AUTH-06 아바타·이름·표시 이름·직함·시간대 */
 function ProfileForm({ me }: { me: MeDto }) {
   const [name, setName] = useState(me.name);
   const [displayName, setDisplayName] = useState(me.displayName ?? '');
@@ -109,10 +129,7 @@ function ProfileForm({ me }: { me: MeDto }) {
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
       <NoticeLine notice={notice} />
-      <div className="flex items-center gap-3">
-        <Avatar userId={me.id} name={me.name} src={me.avatarUrl} size={72} />
-        <p className="text-xs text-fg-muted">{t('settings.avatarLater')}</p>
-      </div>
+      <AvatarEditor me={me} />
       <TextField
         label={t('settings.name')}
         value={name}

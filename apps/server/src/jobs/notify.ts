@@ -6,11 +6,11 @@ import {
   messages,
   reactions,
   threadFollowers,
+  users,
   workspaceMembers,
 } from '@weave/db';
-import type { ActivityKind } from '@weave/shared';
+import type { ActivityKind, NotificationKind } from '@weave/shared';
 import { and, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
-import type { Redis } from 'ioredis';
 import type { Tx } from '../common/db/tx.js';
 import type { EventBuffer } from '../realtime/publisher/publisher.js';
 import { readPresence } from '../realtime/presence/presence.js';
@@ -21,6 +21,7 @@ import {
 } from '../modules/activity/activity.repo.js';
 import type { NotifyMessageJob } from '../modules/messages/message.writer.js';
 import type { NotifyReactionJob } from '../modules/reactions/reactions.service.js';
+import { deliverNotifications, type DeliverDeps, type NotificationTarget } from './deliver.js';
 import type { JobHandler } from './runner.js';
 
 // 알림 대상 계산 (04 §8.5). API 트랜잭션에 넣은 jobs 행을 Worker가 처리한다.
@@ -74,9 +75,11 @@ async function emitActivities(
  * - 이미 읽은 위치보다 앞인 메시지(경쟁)는 mention_inbox에 넣지 않는다
  * - 음소거는 뱃지·Activity를 막지 않는다(멘션은 음소거를 뚫는다, CH-08). 푸시 억제는 M3
  */
-export function notifyMessage(redis: Redis): JobHandler {
+export function notifyMessage(deps: DeliverDeps): JobHandler {
+  const { redis } = deps;
   return async (tx, events, job) => {
     const p = job.payload as NotifyMessageJob;
+    if (!job.workspaceId) return;
     const wid = job.workspaceId;
     const [m] = await tx
       .select()
@@ -93,6 +96,11 @@ export function notifyMessage(redis: Redis): JobHandler {
         userId: channelMembers.userId,
         lastReadSeq: channelMembers.lastReadSeq,
         notifyThreads: workspaceMembers.notifyThreads,
+        channelNotify: channelMembers.notify,
+        muted: channelMembers.muted,
+        notifyDefault: workspaceMembers.notifyDefault,
+        keywords: workspaceMembers.notifyKeywords,
+        emailNotify: workspaceMembers.emailNotify,
       })
       .from(channelMembers)
       .innerJoin(
@@ -201,6 +209,55 @@ export function notifyMessage(redis: Redis): JobHandler {
         .returning();
       await emitActivities(tx, events, wid, rows, m);
     }
+
+    // NOTI-03/04 푸시 대상: 대화방별 설정(notify, 음소거)이 워크스페이스 기본값을 덮어쓴다
+    const lower = m.contentText.toLowerCase();
+    const targets: NotificationTarget[] = [];
+    for (const [uid, mem] of byUser) {
+      if (mem.muted) continue; // 음소거한 대화방은 멘션이어도 푸시하지 않는다 (뱃지는 위에서 쌓였다)
+      const level = mem.channelNotify !== 'default' ? mem.channelNotify : mem.notifyDefault;
+      if (level === 'none') continue;
+      const act = activity.get(uid);
+      const keyword = !p.edited && mem.keywords.some((k) => k && lower.includes(k.toLowerCase()));
+      const visibleInChannel = !m.threadRootId || m.alsoSendToChannel;
+      const kind: NotificationKind | null =
+        isDm && !p.edited
+          ? 'dm'
+          : act === 'mention' || act === 'channel_mention'
+            ? act
+            : keyword
+              ? 'keyword'
+              : act === 'thread_reply'
+                ? 'thread_reply'
+                : !p.edited && level === 'all' && visibleInChannel
+                  ? 'message'
+                  : null;
+      if (!kind) continue;
+      targets.push({
+        userId: uid,
+        kind,
+        email: mem.emailNotify && (kind === 'dm' || kind === 'mention'),
+      });
+    }
+    if (targets.length > 0) {
+      const [sender] = await tx
+        .select({ name: users.name, displayName: users.displayName })
+        .from(users)
+        .where(eq(users.id, m.userId));
+      const from = sender?.displayName ?? sender?.name ?? '';
+      const where = isDm ? null : `#${ch.name ?? ''}`;
+      await deliverNotifications(tx, events, deps, {
+        wid,
+        message: { ...m, userId: m.userId },
+        title: (kind) =>
+          !where
+            ? from
+            : kind === 'thread_reply'
+              ? `${from} · ${where} 스레드`
+              : `${from} · ${where}`,
+        targets,
+      });
+    }
   };
 }
 
@@ -210,6 +267,7 @@ export function notifyMessage(redis: Redis): JobHandler {
  */
 export const notifyReaction: JobHandler = async (tx, events, job) => {
   const p = job.payload as NotifyReactionJob;
+  if (!job.workspaceId) return;
   const wid = job.workspaceId;
   const [m] = await tx
     .select()

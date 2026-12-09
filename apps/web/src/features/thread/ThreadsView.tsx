@@ -6,10 +6,11 @@ import { useNavigate, useParams } from 'react-router';
 import { api } from '../../api/client';
 import { errorText, t } from '../../i18n';
 import { emojiChar } from '../../lib/emoji';
-import { dayLabel, timeLabel } from '../../lib/format';
+import { whenLabel } from '../../lib/format';
 import { conversationName, displayName } from '../../lib/names';
+import { FileDropZone } from '../files/FileDropZone';
 import { useSession } from '../../stores/session';
-import { useWorkspaces } from '../../stores/workspace';
+import { draftKey, useWorkspaces } from '../../stores/workspace';
 import { contentLabels } from '../channel/MessageRow';
 import { useSend } from '../channel/useSend';
 
@@ -118,7 +119,7 @@ export function ThreadsView() {
                         {displayName(ws.users[it.root.userId ?? ''])}
                       </span>{' '}
                       <span className="text-xs font-normal text-fg-subtle">
-                        {dayLabel(it.root.createdAt, tz)} {timeLabel(it.root.createdAt, tz)}
+                        {whenLabel(it.root.createdAt, tz)}
                       </span>
                       <MessageContent
                         doc={it.root.contentJson}
@@ -182,9 +183,7 @@ function ThreadReplies({
         {replies.map((r) => (
           <li key={r.id} className="text-sm text-fg">
             <span className="font-semibold">{displayName(ws.users[r.userId ?? ''])}</span>{' '}
-            <span className="text-xs text-fg-subtle">
-              {dayLabel(r.createdAt, tz)} {timeLabel(r.createdAt, tz)}
-            </span>
+            <span className="text-xs text-fg-subtle">{whenLabel(r.createdAt, tz)}</span>
             <MessageContent
               doc={r.contentJson}
               fallbackText={r.contentText}
@@ -208,18 +207,20 @@ function ThreadReplies({
       </ul>
       {channel && !channel.archivedAt && !item.root.deletedAt && (
         <div className="mt-2">
-          <Suspense fallback={<div className="h-[118px]" />}>
-            <ComposerBox
-              ariaLabel={t('thread.composer')}
-              placeholder={t('thread.placeholder')}
-              wid={wid}
-              channel={channel}
-              threadRootId={rootId}
-              memberIds={null}
-              autoFocus={false}
-              onSend={(doc, o) => send(doc, o)}
-            />
-          </Suspense>
+          <FileDropZone wid={wid} uploadKey={draftKey(channel.id, rootId)}>
+            <Suspense fallback={<div className="h-[118px]" />}>
+              <ComposerBox
+                ariaLabel={t('thread.composer')}
+                placeholder={t('thread.placeholder')}
+                wid={wid}
+                channel={channel}
+                threadRootId={rootId}
+                memberIds={null}
+                autoFocus={false}
+                onSend={(doc, o) => send(doc, o)}
+              />
+            </Suspense>
+          </FileDropZone>
         </div>
       )}
     </>

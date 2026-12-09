@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { cn } from '../cn.js';
 import { PresenceDot, type Presence, type PresenceSurface } from './PresenceDot.js';
 
@@ -39,7 +40,9 @@ export interface AvatarProps {
 
 export function Avatar({ presence, presenceLabel, presenceSurface, ...props }: AvatarProps) {
   if (!presence || presence === 'offline') return <AvatarImage {...props} />;
-  const dot = props.size && props.size >= 72 ? 12 : props.size && props.size <= 24 ? 8 : 10;
+  const base = props.size && props.size >= 72 ? 12 : props.size && props.size <= 24 ? 8 : 10;
+  // 방해금지 달은 8px이면 모양을 알아보기 어렵다 → 최소 10px
+  const dot = presence === 'dnd' ? (Math.max(base, 10) as 10 | 12) : base;
   return (
     <span className="relative inline-flex shrink-0">
       <AvatarImage {...props} />
@@ -55,14 +58,17 @@ export function Avatar({ presence, presenceLabel, presenceSurface, ...props }: A
 }
 
 function AvatarImage({ userId, name, src, size = 36, className }: AvatarProps) {
+  // AUTH-06 서명 URL이 만료되었거나 아직 처리 중이면 이니셜로 대신한다
+  const [failed, setFailed] = useState<string | null>(null);
   const font =
     size <= 24 ? 'text-[9px]' : size <= 36 ? 'text-xs' : size <= 72 ? 'text-2xl' : 'text-6xl';
-  return src ? (
+  return src && failed !== src ? (
     <img
       src={src}
       alt=""
       width={size}
       height={size}
+      onError={() => setFailed(src)}
       className={cn('shrink-0 rounded-full object-cover', className)}
     />
   ) : (

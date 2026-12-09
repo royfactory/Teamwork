@@ -3,6 +3,15 @@ import { ActivityController, ActivityService } from './activity/activity.js';
 import { ChannelsController } from './channels/channels.controller.js';
 import { ChannelsService } from './channels/channels.service.js';
 import { DraftsController, DraftsService } from './drafts/drafts.js';
+import { FilesController } from './files/files.controller.js';
+import { FilesService } from './files/files.service.js';
+import {
+  MeNotificationsController,
+  WorkspaceNotificationsController,
+} from './notifications/notifications.controller.js';
+import { SearchController } from './search/search.controller.js';
+import { SearchService } from './search/search.service.js';
+import { AvatarController } from './users/avatar.controller.js';
 import {
   InviteAcceptController,
   WorkspaceInvitesController,
@@ -29,6 +38,11 @@ import { WorkspacesController } from './workspaces/workspaces.controller.js';
     QuickSwitchController,
     WorkspaceInvitesController,
     InviteAcceptController,
+    FilesController,
+    SearchController,
+    WorkspaceNotificationsController,
+    MeNotificationsController,
+    AvatarController,
   ],
   providers: [
     ChannelsService,
@@ -38,6 +52,8 @@ import { WorkspacesController } from './workspaces/workspaces.controller.js';
     DraftsService,
     ActivityService,
     InvitesService,
+    FilesService,
+    SearchService,
   ],
 })
 export class DomainModule {}

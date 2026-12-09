@@ -48,3 +48,15 @@
 - WebSocket 종료 코드 4008(동시 연결 상한)이면 자동 재연결하지 않는다 (`socket.ts`, 배너 [다시 연결])
 - 전송이 4xx로 거절되면 대기열에서 자동으로 다시 보내지 않고 이유(`PendingMessage.error`)를 보여준다. @channel·@here 분당 한도(429)는 따로 안내
 - 하위 경로 서빙: 주소·API·WS·복사 링크는 반드시 `lib/basePath.ts`(`appPath`, `appUrl`, `apiPath`, `wsUrl`)를 거친다. `location.origin + '/…'`나 `'/api/v1'`을 직접 쓰지 않는다. 라우터는 `basename: BASE_PATH`
+
+## M3
+- 첨부: 업로드는 `stores/uploads.ts`(+ `lib/upload.ts` 순수 전이 `transition`). 크기 한도는 `bootstrap.limits.maxFileSizeMb`(`WorkspaceState.maxFileSizeMb`). 메시지 첨부는 `features/files/Attachments.tsx`만 그린다. `attachmentOnly`면 미리보기 금지, `previewKind`로 이미지 격자/PDF·동영상 미리보기를 고른다
+- 파일·아바타 이미지는 `<img src>`에 Bearer를 못 실으므로 반드시 `useFileUrl`/`getFileUrl`(서명 URL, 묶음 요청 + 만료 캐시)을 거친다. 아바타는 `lib/avatar.ts`의 `avatarSrc(user, size)`(만료된 URL은 null → 이니셜)
+- 검색 하이라이트는 `@weave/editor`의 `HighlightedText`(평문 + 구간 → React 노드). HTML을 만들지 않는다
+- 검색 상태는 URL의 `q` 하나다. 필터를 바꿀 때는 `lib/searchFilters.ts`의 `applyFilter`로 검색어를 다시 쓴다
+- 알림: `features/notifications/notifier.ts`(표시·권한), `push.ts`(서비스 워커·구독), `dnd.ts`(방해금지 API + 내 상태 반영). 서비스 워커 파일은 `public/sw.js`이고 주소는 `appPath('/sw.js')`, 범위 `appPath('/')`
+- 방해금지 표시는 `useInDnd`/`useDisplayPresence`(`PresenceDot` `dnd` = 달 모양)
+- 드롭 영역은 `features/files/FileDropZone.tsx`(`useFileDrop` + `DropOverlay`): 대화방 화면·스레드 패널 전체. 작성기 자체에는 드래그 처리를 두지 않는다. 업로드 낭독·거절 안내는 `stores/uploads.ts`의 `notices`를 작성기의 `UploadLiveRegion`이 읽는다
+- 목록 시각은 `whenLabel`(오늘이면 시각만, 아니면 날짜 + 시각)
+- 하위 경로 실행: 서버가 준 스토리지·아바타 절대 URL은 `viaBasePath()`(lib/basePath.ts)로 `{BASE_PATH}/s3`·`{BASE_PATH}/api/v1`로 바꿔 요청한다(원점은 빌드 env `WEAVE_PUBLIC_S3_ORIGIN`·`WEAVE_PUBLIC_API_ORIGIN`, 기본 `http://localhost:8333`·`http://localhost:4000/api/v1`, BASE_PATH가 없으면 그대로). `scripts/s3-proxy.mjs`는 내부 주소 기준으로 서명(X-Amz-SignedHeaders)·만료를 검증한 뒤 그대로 넘긴다
+

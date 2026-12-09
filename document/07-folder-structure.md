@@ -1,7 +1,7 @@
 # 폴더 구조 및 개발 작업 환경
 
 > 기준 문서: [04-architecture.md](./04-architecture.md) §4 (이 문서가 §4를 상세화한다)
-> 작성일: 2026-12-08 · 상태: **확정 (v1.0)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, 실제 폴더에 맞춤) · 상태: **확정 (v1.1)**
 
 ---
 
@@ -16,17 +16,19 @@ sae-a-weave/
 │   ├── skills/                  # 반복 작업 절차 (§4)
 │   └── agents/                  # 역할별 서브에이전트 (§5)
 ├── .github/workflows/ci.yml     # lint · format · typecheck · test · build + pg_bigm 이미지 검사
-├── document/                    # 설계 문서 01~07 (진실의 원천)
+├── document/                    # 설계 문서 00~07 (진실의 원천), pdf/ = 읽는 판
 │   └── CLAUDE.md
 │
 ├── apps/
 │   ├── web/                     # React SPA — 웹과 데스크톱이 같이 쓰는 UI
 │   │   ├── CLAUDE.md
-│   │   ├── public/fonts/        # Pretendard, JetBrains Mono, D2Coding (직접 호스팅)
+│   │   ├── public/fonts/        # (예정) Pretendard, JetBrains Mono, D2Coding 직접 호스팅 — 아직 없음, 시스템 글꼴로 대체 중
 │   │   └── src/
 │   │       ├── app/             # 라우팅, 앱 셸 레이아웃(레일/사이드바/본문/우측 패널)
-│   │       ├── features/        # 기능 단위 폴더: auth, workspace, sidebar, channel, message-list,
-│   │       │                    # composer, thread-panel, search, activity, quick-switcher, settings, admin
+│   │       ├── features/        # 기능 단위 폴더: auth, shell, sidebar, channel(메시지 목록·작성기), thread,
+│   │       │                    # files, search, activity, notifications, presence, quick-switcher, dialogs,
+│   │       │                    # settings, invites, unsubscribe (admin은 ADM 단계)
+│   │       ├── lib/             # 순수 함수 도우미 (시간, 알림, 서명 URL 캐시 등)
 │   │       ├── realtime/        # WS 클라이언트, 재연결, 커서, 이벤트 → 스토어 반영
 │   │       ├── stores/          # Zustand 스토어
 │   │       ├── api/             # fetch 래퍼, TanStack Query 훅
@@ -48,22 +50,25 @@ sae-a-weave/
 │       │   ├── config.ts        # 환경변수 검증 (Zod). process.env는 여기서만 읽는다
 │       │   ├── app.module.ts    # Nest 루트 모듈 (api 역할)
 │       │   ├── roles/           # api.ts, gateway.ts, worker.ts — 역할별 시작 코드
-│       │   ├── modules/         # 도메인 모듈: auth, users, workspaces, channels, messages, threads,
-│       │   │                    # reactions, files, search, notifications, presence, drafts, admin
+│       │   ├── modules/         # 도메인 모듈: auth, users, workspaces, invites, channels, messages, threads,
+│       │   │                    # reactions, files, search, notifications, activity, drafts, health (admin은 ADM 단계)
 │       │   ├── realtime/
 │       │   │   ├── publisher/   # 커밋 후 Redis PUBLISH, events 기록 헬퍼
-│       │   │   └── gateway/     # WebSocket 서버, 구독 필터, 구멍 보충, heartbeat
-│       │   ├── jobs/            # jobs 아웃박스 처리기(PostgreSQL), cron
+│       │   │   ├── gateway/     # WebSocket 서버, 구독 필터, 구멍 보충, heartbeat, 알림 한 곳 전달
+│       │   │   └── presence/    # 프레즌스 계산 (04 §8.6)
+│       │   ├── jobs/            # jobs 아웃박스 처리기(PostgreSQL, 레인별 동시 실행), 알림·메일·파일 처리, cron
 │       │   └── common/
 │       │       ├── permission/  # 권한 정책 테이블 + can() (03 §12)
-│       │       ├── guards/      # 인증, 워크스페이스 멤버십 가드
-│       │       ├── filters/     # 에러 → { error: { code } } 변환
+│       │       ├── auth/        # 인증 가드, 워크스페이스 멤버십 확인
+│       │       ├── errors/      # 에러 → { error: { code } } 변환
+│       │       ├── db/          # 트랜잭션 도우미
+│       │       ├── validation/  # Zod 파이프
 │       │       ├── infra/       # DB·Redis 연결, 로거, DI 토큰
 │       │       └── rate-limit/
 │       └── test/
-│           ├── integration/     # Testcontainers (PG, Redis, SeaweedFS)
-│           ├── permission/      # 정책 테이블에서 자동 생성하는 권한 테스트
+│           ├── integration/     # Testcontainers (PG, Redis, SeaweedFS). 마일스톤별 m1~m3, *-qa, *-security
 │           └── realtime/        # 다중 클라이언트, 재연결, 구멍 보충
+│                                # (권한 정책 테스트는 소스 옆 common/permission/policy.test.ts)
 │
 ├── packages/
 │   ├── shared/                  # 프론트·서버 공용. 다른 패키지에 의존하지 않는다
@@ -78,8 +83,8 @@ sae-a-weave/
 │   │   ├── src/seed/            # 결정적 개발 시드
 │   │   ├── src/cli/             # migrate, seed CLI
 │   │   ├── src/testing/         # Testcontainers 헬퍼
-│   │   └── migrations/          # 0000 확장 → 0001 Drizzle 생성 → 0002 직접 SQL
-│   ├── providers/               # Storage/Mail/Auth/Search/Push 인터페이스 + 구현체 (04 §9)
+│   │   └── migrations/          # 0000 확장 → 0001 Drizzle 생성 → 0002 직접 SQL … 0012 (05 §6)
+│   ├── providers/               # Storage/Mail/Push 구현됨. Auth(Entra 연결 때)·Search(04 §8.4)는 아직 빈 폴더 (04 §9)
 │   ├── editor/                  # Tiptap 확장 + 메시지 렌더러 (렌더러는 여기에만 둔다)
 │   │   └── src/{extensions,renderer}
 │   ├── ui/                      # 디자인 시스템 컴포넌트 (06 문서)
@@ -97,9 +102,11 @@ sae-a-weave/
 │   ├── postgres/                # PostgreSQL 17 + pg_bigm Dockerfile, initdb/
 │   └── storage/s3.json          # SeaweedFS 개발용 S3 계정
 │
+├── tools/
+│   └── docs-pdf/                # 설계서 PDF 빌드 (markdown-it + Mermaid + Playwright, Pretendard)
 └── tests/
-    ├── e2e/                     # Playwright (브라우저 2개 동시, Electron)
-    └── load/                    # k6 (WebSocket 2,000 연결)
+    ├── e2e/                     # Playwright (브라우저 2개 동시). specs/m1~m3-*.spec.ts, specs/perf/(WEAVE_E2E_PERF=1)
+    └── load/                    # (예정, 11주차) k6 WebSocket 2,000 연결 — 아직 비어 있음
 ```
 
 > 04 §4에 있던 `apps/mock-services/`는 만들지 않는다. Mock OAuth는 `infra/docker-compose.yml`의 컨테이너로 대신한다.
@@ -159,6 +166,8 @@ ESLint `import/no-restricted-paths`로 위 규칙을 강제한다(2주차 세팅
 | `ui-component` | `packages/ui` 컴포넌트 추가: 시맨틱 토큰, 상태, 다크 테마, 접근성, 대비 검사 |
 | `dev-env` | 로컬 개발 환경 기동, 시드, 동작 확인 |
 | `doc-sync` | 설계가 바뀌었을 때 01~07 문서의 관련 부분을 모두 찾아 함께 고치기 |
+| `doc-audit` | 단계가 끝날 때 문서 전체를 코드와 대조해 정리, `00-overview` 변경 이력 갱신 |
+| `doc-pdf` | 설계서를 사람이 읽는 PDF 한 권으로 만들기 (`pnpm docs:pdf`) |
 
 ## 5. Claude Code 서브에이전트 (`.claude/agents/`)
 
@@ -170,3 +179,4 @@ ESLint `import/no-restricted-paths`로 위 규칙을 강제한다(2주차 세팅
 | `qa-engineer` | 인수 조건 → 테스트 작성, 실시간·E2E 시나리오 검증 | ✅ (테스트 파일만) |
 | `security-reviewer` | 권한(ADM-03), XSS, 파일, 세션, Rate limit 검토 | ❌ 읽기 전용 |
 | `design-reviewer` | 토큰 사용, 대비, 접근성, 06 문서 준수 검토 | ❌ 읽기 전용 |
+| `doc-steward` | 설계서 점검·정리, 변경 이력, PDF 발행 | ✅ (`document/`, `CLAUDE.md`만) |

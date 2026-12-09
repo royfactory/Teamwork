@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { LIMITS } from '../constants/limits.js';
 import { ChannelDto, SidebarChannelDto } from './channels.js';
 import { DraftDto } from './drafts.js';
+import { NotificationPrefsDto } from './notifications.js';
 import { UserDto } from './users.js';
 
 export const WorkspaceRole = z.enum(['owner', 'admin', 'member']);
@@ -55,6 +56,10 @@ export const BootstrapResponse = z.object({
   activity: z.object({ unreadCount: z.number().int().nonnegative() }).optional(),
   /** MSG-10 내 임시 저장 (최근 수정순, 최대 200). 사이드바 ✏️ 표시와 입력창 복원에 쓴다 (M2) */
   drafts: z.array(DraftDto).optional(),
+  /** NOTI-03 이 워크스페이스에서의 내 알림 설정 (M3) */
+  notifications: NotificationPrefsDto.optional(),
+  /** FILE-01 업로드 전에 클라이언트가 막을 한도 (M3). maxFileSizeMb = workspaces.settings.maxFileSizeMb */
+  limits: z.object({ maxFileSizeMb: z.number().int().positive() }).optional(),
   /** 이 값 다음부터 WebSocket 이벤트를 이어 받는다 */
   eventSeq: z.number().int().nonnegative(),
 });

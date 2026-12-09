@@ -39,6 +39,8 @@ export const POLICY = {
   'workspace.invite': (role, c) => admin(role) || !!c.workspaceAllowsMembers,
   /** WS-03 초대 링크 폐기: 만든 사람(isAuthor) 또는 관리자 */
   'workspace.revoke_invite_link': (role, c) => !!c.isAuthor || admin(role),
+  /** FILE-05 첨부 삭제: 올린 사람(isAuthor) 또는 관리자 */
+  'file.delete': (role, c) => !!c.isAuthor || admin(role),
   /** MSG-01 채널 멤버만 메시지를 쓸 수 있다 */
   'message.post': (_role, c) => !!c.isChannelMember,
   /** MSG-05 자기 메시지만 */

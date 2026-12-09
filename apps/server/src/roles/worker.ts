@@ -1,6 +1,13 @@
 import { createMailProvider } from '@weave/providers';
 import { sql } from 'drizzle-orm';
-import { cleanupActivities, expireStatuses } from '../jobs/cron.js';
+import { createPush, createStorage } from '../common/infra/providers.js';
+import {
+  announceDndTransitions,
+  cleanupActivities,
+  cleanupFiles,
+  expireStatuses,
+} from '../jobs/cron.js';
+import { configureAvatarUrls } from '../modules/users/avatar-url.js';
 import { createJobHandlers } from '../jobs/handlers.js';
 import { JobRunner } from '../jobs/runner.js';
 import { dependencyChecks, runHealthChecks } from '../modules/health/health.js';
@@ -17,18 +24,25 @@ export function createJobRunner({ config, connections, logger }: RoleContext) {
     from: config.WEAVE_MAIL_FROM,
   });
   const publisher = new Publisher(connections.db, connections);
+  const storage = createStorage(config);
+  const push = createPush(config);
+  configureAvatarUrls(config.WEAVE_PUBLIC_API_URL, config.WEAVE_JWT_SECRET);
   const runner = new JobRunner({
     db: connections.db,
     publisher,
     blocking: connections.redis.duplicate(),
     handlers: createJobHandlers({
+      db: connections.db,
       redis: connections.redis,
       mail,
+      storage,
+      push,
       webOrigin: config.WEAVE_WEB_ORIGIN,
+      unsubscribeSecret: config.WEAVE_EMAIL_UNSUBSCRIBE_SECRET,
     }),
     logger,
   });
-  return { runner, mail, publisher };
+  return { runner, mail, publisher, storage, push };
 }
 
 // 04 §8.7: jobs 아웃박스(알림 대상 계산, 초대 메일) + 주기 작업
@@ -38,7 +52,7 @@ export async function startWorker(ctx: RoleContext) {
   if (health.status !== 'ok')
     logger.warn({ checks: health.checks }, 'worker dependencies degraded');
 
-  const { runner, mail, publisher } = createJobRunner(ctx);
+  const { runner, mail, publisher, storage } = createJobRunner(ctx);
   runner.start();
 
   const every = (ms: number, name: string, fn: () => Promise<unknown>) => {
@@ -68,6 +82,12 @@ export async function startWorker(ctx: RoleContext) {
     }),
     // PRES-03 상태 메시지 만료 (1분)
     every(60_000, 'status-expiry', () => expireStatuses(publisher)),
+    // NOTI-05 방해금지 시작·끝 알림 (1분)
+    every(60_000, 'dnd-transitions', () =>
+      announceDndTransitions(publisher, connections.db, connections.redis),
+    ),
+    // FILE-01/05 미첨부·삭제 파일 스토리지 정리 (1시간)
+    every(60 * 60_000, 'file-cleanup', () => cleanupFiles(connections.db, storage)),
     // NOTI-02 90일 지난 Activity 정리 (1시간)
     every(60 * 60_000, 'activity-cleanup', () => cleanupActivities(connections.db)),
   ];

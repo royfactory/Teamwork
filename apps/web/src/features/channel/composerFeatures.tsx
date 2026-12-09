@@ -81,7 +81,8 @@ export function renderSuggestions(view: SuggestView | null) {
           : undefined
       }
       items={view.items.map((it) => {
-        const icon = it.icon as { kind: string; userId?: string; char?: string } | undefined;
+        const icon = it.icon as
+          { kind: string; userId?: string; char?: string; src?: string | null } | undefined;
         return {
           id: it.id,
           label: it.label,
@@ -89,7 +90,7 @@ export function renderSuggestions(view: SuggestView | null) {
           hint: it.hint ?? null,
           icon:
             icon?.kind === 'user' ? (
-              <Avatar userId={icon.userId!} name={it.label} size={20} />
+              <Avatar userId={icon.userId!} name={it.label} src={icon.src ?? null} size={20} />
             ) : icon?.kind === 'channel' ? (
               <Hash size={14} aria-hidden />
             ) : icon?.kind === 'private' ? (

@@ -28,6 +28,18 @@ export const ERROR_CODES = {
   INVITE_EMAIL_MISMATCH: 403,
   /** WS-03 사내 전용: 허용한 이메일 도메인이 아닌 주소로는 초대할 수 없다 (details.emails) */
   INVITE_EMAIL_DOMAIN_NOT_ALLOWED: 400,
+  /** FILE-01 파일 하나가 워크스페이스 한도(기본 100MB)를 넘음. details.maxBytes */
+  FILE_TOO_LARGE: 413,
+  /** FILE-01/06 받지 않는 형식 (아바타는 JPG/PNG/GIF/WebP만) */
+  FILE_TYPE_NOT_ALLOWED: 415,
+  /** FILE-01 complete를 불렀는데 스토리지에 객체가 없거나 크기가 다름 */
+  FILE_UPLOAD_INCOMPLETE: 409,
+  /** FILE-01 메시지에 붙일 수 없는 파일 (업로드 완료 전, 처리 실패, 다른 사람 것, 이미 다른 메시지에 붙음). details.fileIds */
+  FILE_NOT_ATTACHABLE: 409,
+  /** FILE-05 본문이 없는 메시지의 마지막 첨부는 따로 지울 수 없다 (메시지를 지운다) */
+  FILE_LAST_ATTACHMENT: 409,
+  /** NOTI-04 Web Push 구독 정보가 올바르지 않음 (https 엔드포인트·키) */
+  PUSH_SUBSCRIPTION_INVALID: 400,
   RATE_LIMITED: 429,
   INTERNAL: 500,
   SERVICE_UNAVAILABLE: 503,

@@ -1,7 +1,7 @@
 # 데이터베이스 설계 (ERD)
 
 > 기준 문서: [03-requirements.md](./03-requirements.md), [04-architecture.md](./04-architecture.md) §5
-> 작성일: 2026-12-08 · 상태: **초안 (v0.1)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검) · 상태: **초안 (v0.3)**
 > DB: PostgreSQL 17 + 확장 `pg_bigm`, `citext` · ORM: Drizzle (`packages/db`)
 
 ---
@@ -24,39 +24,60 @@
 
 ## 2. 전체 관계도
 
+PDF에서 읽을 수 있게 영역별 그림 4개로 나눈다(한 그림에 테이블 10개 이하). 여러 그림에 나오는 `users`·`workspaces`·`channels`·`messages`는 같은 테이블이다.
+
+📝 보정(2026-12-09): 그림 하나에 테이블 24개를 넣었더니 PDF에서 글자가 너무 작아 영역별로 나눴다. 관계는 바꾸지 않았고, M3에서 생긴 관계(`files`→`users` 아바타, `push_subscriptions`→`sessions`)를 더했다.
+
+**2-A. 계정 · 워크스페이스**
 ```mermaid
 erDiagram
     users ||--o{ auth_identities : "SSO 연결"
     users ||--o{ sessions : ""
     users ||--o{ auth_tokens : "인증/재설정"
-    users ||--o{ push_subscriptions : ""
+    users ||--o{ push_subscriptions : "Web Push"
+    sessions ||--o{ push_subscriptions : "세션 종료 시 삭제"
     users ||--o{ workspace_members : ""
-
     workspaces ||--o{ workspace_members : ""
     workspaces ||--o{ workspace_allowed_domains : ""
     workspaces ||--o{ workspace_invites : ""
     workspaces ||--o{ invite_links : ""
     workspaces ||--o{ workspace_slug_history : ""
-    workspaces ||--|| workspace_event_counters : ""
-    workspaces ||--o{ events : ""
-    workspaces ||--o{ channels : ""
+```
 
+**2-B. 대화방 · 메시지 · 파일**
+```mermaid
+erDiagram
+    workspaces ||--o{ channels : ""
     channels ||--o{ channel_members : ""
     users ||--o{ channel_members : ""
     channels ||--o{ messages : ""
     users ||--o{ messages : "작성"
-
     messages ||--o{ messages : "스레드 답글 (thread_root_id)"
     messages ||--o{ reactions : ""
     messages ||--o{ message_mentions : ""
     messages ||--o{ files : "첨부"
+    users ||--o{ files : "올림 (아바타 원본 포함)"
+```
+
+**2-C. 스레드 · 알림 · 개인 데이터**
+```mermaid
+erDiagram
     messages ||--o{ thread_followers : "루트 메시지"
     users ||--o{ thread_followers : ""
-
     users ||--o{ mention_inbox : "받은 멘션"
+    messages ||--o{ mention_inbox : ""
     users ||--o{ activities : "받은 Activity"
     users ||--o{ drafts : ""
+    channels ||--o{ drafts : ""
     users ||--o{ recent_searches : ""
+```
+
+**2-D. 실시간 이벤트 · 작업 아웃박스**
+```mermaid
+erDiagram
+    workspaces ||--|| workspace_event_counters : "seq 발급"
+    workspaces ||--o{ events : "48시간 보관"
+    workspaces ||--o{ jobs : "작업 (사용자 단위 작업은 NULL)"
 ```
 
 ### 2.1 도메인별 테이블 목록
@@ -89,7 +110,8 @@ erDiagram
 | title | text | NULL, ≤100자 | 직함 |
 | timezone | text | NOT NULL, 기본값 `'Asia/Seoul'` | IANA 이름 |
 | locale | text | NOT NULL, 기본값 `'ko'` | UX-07 |
-| avatar_key | text | NULL | 스토리지 키 접두어. 32/72/192px 파일이 있다 |
+| avatar_key | text | NULL | 스토리지 키 접두어 `users/{uid}/avatar/v{버전}`. 그 아래 32/72/192.webp |
+| avatar_version | int | NOT NULL, 기본값 0 | AUTH-06 아바타를 바꾸거나 지울 때마다 +1. URL 경로에 들어가 캐시를 무효화한다 (0009) |
 | status_emoji | text | NULL | PRES-03 |
 | status_text | text | NULL, ≤100자 | |
 | status_expires_at | timestamptz | NULL | Worker가 만료 처리 |
@@ -152,7 +174,11 @@ erDiagram
 | session_id | uuid | FK → sessions, ON DELETE CASCADE. 세션이 끝나면 구독도 지운다 |
 | endpoint | text | UNIQUE |
 | p256dh / auth | text | NOT NULL |
+| user_agent | text | NULL. 설정 화면 표시용 (0009) |
+| failure_count | int | NOT NULL, 기본값 0. 연속 발송 실패 수, 5가 되면 지운다. 404/410(gone)이면 바로 지운다 (0009) |
 | created_at / last_used_at | timestamptz | |
+- INDEX `(user_id, created_at)` (0010). 사용자당 20개 — 넘으면 오래된 것부터 지운다(애플리케이션)
+- 같은 endpoint를 다시 등록하면 그 행을 갱신한다(다른 사용자·세션이면 넘겨받는다)
 
 ---
 
@@ -188,7 +214,7 @@ erDiagram
 | status | text | CHECK (`'active'`,`'deactivated'`,`'left'`) | ADM-02, WS-06 |
 | notify_default | text | CHECK (`'all'`,`'mentions'`,`'none'`), 기본값 `'mentions'` | NOTI-03 전역 설정 |
 | notify_threads | text | CHECK (`'all'`,`'mentions'`), 기본값 `'all'` | |
-| notify_keywords | text[] | 기본값 `'{}'`, 최대 20개 | 키워드 알림 |
+| notify_keywords | text[] | 기본값 `'{}'`, 최대 20개, 하나 50자 이하(CHECK `weave_text_array_max_len(...) <= 50`, 0010) | 키워드 알림 |
 | email_notify | boolean | 기본값 true | NOTI-06 |
 | last_email_notified_at | timestamptz | NULL | 1시간에 1통 제한 |
 | joined_at | timestamptz | NOT NULL | |
@@ -254,7 +280,7 @@ erDiagram
 | purpose | text | NULL, ≤250자 | |
 | is_general | boolean | 기본값 false | `#general`: 삭제·보관·나가기 불가 |
 | dm_key | text | NULL | DM/그룹 DM 멤버 user_id를 정렬해 이은 값의 SHA-256 (CH-06, CH-07) |
-| created_by | uuid | FK → users | 채널 생성자 권한 판단 (§12 권한 매트릭스) |
+| created_by | uuid | FK → users | 채널 생성자 권한 판단 (03 §12 권한 매트릭스) |
 | archived_at / archived_by | timestamptz / uuid | NULL | CH-05 |
 | **last_seq** | bigint | NOT NULL, 기본값 0 | 메시지 순번 카운터. 모든 메시지가 올린다 (04 §5.1) |
 | **last_unread_seq** | bigint | NOT NULL, 기본값 0 | 안 읽음으로 칠 마지막 메시지 seq (04 §5.2) |
@@ -359,8 +385,9 @@ erDiagram
 | 컬럼 | 타입 | 제약 | 설명 |
 |---|---|---|---|
 | id | uuid | PK | |
-| workspace_id | uuid | NOT NULL | |
+| workspace_id | uuid | NULL | 아바타 원본(`purpose=avatar`)만 NULL — CHECK `(workspace_id IS NULL) = (purpose = 'avatar')` (0011) |
 | uploader_id | uuid | FK → users | |
+| purpose | text | NOT NULL, CHECK (`'attachment'`,`'avatar'`), 기본값 `'attachment'` | 메시지 첨부 / 아바타 원본 (0009) |
 | message_id | uuid | FK → messages, NULL | 메시지에 붙기 전에는 NULL |
 | channel_id | uuid | NULL | 메시지에 붙을 때 채운다. 권한 검사, 파일 목록 |
 | name | text | NOT NULL, ≤255자 | 원래 파일명 |
@@ -371,14 +398,18 @@ erDiagram
 | status | text | CHECK (`'pending'`,`'processing'`,`'ready'`,`'failed'`) | |
 | width / height | int | NULL | 이미지 자리를 미리 잡는 데 쓴다 (FILE-02) |
 | thumb_sizes | int[] | 기본값 `'{}'` | 만들어진 썸네일 크기 |
-| preview_kind | text | CHECK (`'image'`,`'pdf'`,`'video'`,`'none'`) | 미리보기 방식 |
+| preview_kind | text | CHECK (`'image'`,`'pdf'`,`'video'`,`'none'`) | 미리보기 방식. **판별한 형식**으로만 정한다 |
+| attachment_only | boolean | NOT NULL, 기본값 false | FILE-06 인라인 미리보기 금지(실행 파일, SVG·HTML·XML). 항상 attachment로 내려준다 (0009) |
 | sort_order | smallint | 기본값 0 | 메시지 안 첨부 순서 |
 | attached_at | timestamptz | NULL | |
-| deleted_at | timestamptz | NULL | 24시간 유예 후 스토리지에서 삭제 |
+| deleted_at | timestamptz | NULL | 24시간 유예 후 스토리지(원본·썸네일)와 행을 삭제 |
+| deleted_by | uuid | FK → users, NULL | 첨부를 지운 사람 (0009) |
 | created_at | timestamptz | | |
 - INDEX `(channel_id, created_at DESC) WHERE deleted_at IS NULL AND message_id IS NOT NULL`: 대화방 파일 목록 (FILE-04)
 - INDEX `(created_at) WHERE message_id IS NULL`: 메시지에 붙지 않은 파일 정리
 - GIN `(name gin_bigm_ops)`: 파일명 검색 (SRCH-04)
+- 부분 INDEX `(deleted_at) WHERE deleted_at IS NOT NULL` (0010): 유예가 지난 파일 정리
+- 키: 업로드(브라우저가 PUT) `ws/{wid}/uploads/{fid}` → 완료하면 불변 `ws/{wid}/files/{fid}/original`로 복사, 썸네일 `ws/{wid}/files/{fid}/thumb_{360|720|1440}.webp`. 아바타 업로드 `users/{uid}/avatar/uploads/{fid}` → `users/{uid}/avatar/originals/{fid}`. `storage_key`는 불변 키다
 
 ---
 
@@ -505,8 +536,8 @@ CREATE INDEX ix_events_unpublished ON events (created_at) WHERE published_at IS 
 | 컬럼 | 타입 | 제약 | 설명 |
 |---|---|---|---|
 | id | uuid | PK | UUIDv7 |
-| workspace_id | uuid | NOT NULL | |
-| kind | text | CHECK (`'notify.message'`,`'notify.reaction'`,`'mail.invite'`) | |
+| workspace_id | uuid | NULL | 사용자 단위 작업(`avatar.process`)만 NULL (0011) |
+| kind | text | CHECK (`'notify.message'`,`'notify.reaction'`,`'mail.invite'`,`'file.process'`,`'avatar.process'`,`'notify.email'`,`'notify.push'`) (0012) | |
 | payload | jsonb | NOT NULL | 작업 입력. `mail.invite`는 초대 토큰 원문을 담는다(처리되면 행과 함께 지워진다) |
 | run_at | timestamptz | NOT NULL, 기본값 now() | 실패하면 2^attempts초 뒤로 미룬다 |
 | attempts | int | NOT NULL, 기본값 0 | 5번 실패하면 하루 뒤로 미루고 오류 로그 |
@@ -590,7 +621,7 @@ UNION
 SELECT channel_id FROM channel_members
  WHERE workspace_id = $wid AND user_id = $uid AND left_at IS NULL;
 ```
-결과는 Redis `acl:{wid}:{uid}`에 60초 동안 캐시한다. 멤버십이나 채널 공개 범위가 바뀌면 바로 지운다(04 §8.2).
+지금은 캐시하지 않고 요청마다 계산한다. 검색(§4.5)은 이 목록을 따로 만들지 않고 같은 조건을 쿼리 안 하위 쿼리로 넣는다. Redis 캐시(`acl:{wid}:{uid}`, 60초)는 부하 테스트에서 필요할 때 넣는다(04 §8.2).
 
 ### 4.5 검색 (SRCH-01, SRCH-02)
 ```sql
@@ -598,7 +629,11 @@ SELECT m.id, m.channel_id, m.seq, m.user_id, m.created_at, m.thread_root_id,
        bigm_similarity(m.content_text, $q) AS score
   FROM messages m
  WHERE m.workspace_id = $wid
-   AND m.channel_id = ANY($accessible_ids)          -- 4.4 결과
+   AND m.kind = 'user'
+   AND m.channel_id IN (SELECT c.id FROM channels c                -- 4.4 조건을 쿼리 안에서 (검색할 때 계산)
+         WHERE c.workspace_id = $wid AND (c.type = 'public' OR EXISTS (
+           SELECT 1 FROM channel_members cm WHERE cm.workspace_id = $wid
+              AND cm.channel_id = c.id AND cm.user_id = $uid AND cm.left_at IS NULL)))
    AND m.deleted_at IS NULL
    AND m.content_text LIKE likequery($q)            -- pg_bigm 인덱스를 탄다
    -- 수식어: AND m.user_id = $from / AND m.channel_id = $in / AND m.created_at < $before
@@ -608,6 +643,8 @@ SELECT m.id, m.channel_id, m.seq, m.user_id, m.created_at, m.thread_root_id,
 ```
 - 검색어를 공백으로 나눠 단어마다 `LIKE`를 AND로 묶는다. `"정확한 문구"`는 따옴표 안 문자열 전체로 `LIKE` 한다.
 - 검색어가 1글자면 bigm 인덱스 효율이 떨어진다. 이때는 최근 90일 범위로 제한하고 "검색어를 2글자 이상 입력하면 더 정확합니다" 안내를 보여준다.
+- 쿼리는 트랜잭션 안에서 `SET LOCAL statement_timeout = 3000`으로 3초 제한을 둔다. 검색어(단어·"문구")는 합쳐 10개까지. 관련도순은 offset 커서로 1,000번째까지, 최신순은 `(created_at, id)` 커서(`ORDER BY created_at DESC, id DESC`).
+- 📝 보정(2026-12-09, M3 구현): 권한 조건을 미리 계산한 `ANY($accessible_ids)` 배열에서 쿼리 안 하위 쿼리(`IN (SELECT … EXISTS …)`)로 바꿨다(04 §8.4).
 
 ### 4.6 읽음 처리 (NOTI-01)
 ```sql
@@ -630,14 +667,15 @@ DELETE FROM mention_inbox
 | `presence` | Pub/Sub 채널 | – | 값은 userId. 그 사용자 상태가 바뀌었을 수 있다는 신호 → 게이트웨이가 다시 계산해 `presence.watch` 중인 연결에만 보낸다. 프레즌스는 사용자 단위라 워크스페이스별 채널을 쓰지 않는다 |
 | `presence:manual:{uid}` | String `away` | – | PRES-01 수동 자리비움. 원본은 `users.presence_manual` |
 | `eph:{wid}` | Pub/Sub 채널 | – | 기록하지 않는 입력 중 신호(PRES-02). 게이트웨이가 그 대화방 멤버 연결에만 보낸다 |
+| `dnd:last:{uid}` | String (끝 시각 ISO 또는 빈 값) | 7일 | NOTI-05 마지막으로 알린 방해금지 상태. 바뀔 때만 `user.updated` |
 | `jobs:wake` | List | – (최대 100개로 자름) | API가 커밋 후 넣어 Worker의 BRPOP을 깨운다. 값은 의미 없다 (작업은 `jobs` 테이블) |
 | `presence:conn:{uid}` | Hash `{connId → json}` | 90초 (heartbeat 때 연장) | 연결별 상태: `clientType`, `state`(active/idle/hidden), `focusWid`, `focusChannelId`, `lastActiveAt`, `seenAt`, `closedAt`. 끊긴 연결은 `closedAt`을 남기고 30초 뒤 지운다(offline 유예) |
 | `revoked:{sid}` | String | 15분 | 폐기된 세션 (04 §8.1) |
 | `ws-ticket:{ticket}` | String → `{uid, sid}` | 30초 | WebSocket 접속 티켓 (GETDEL로 1회만 사용) |
-| `acl:{wid}:{uid}` | Set | 60초 | 접근할 수 있는 채널 ID |
+| `acl:{wid}:{uid}` | Set | 60초 | 접근할 수 있는 채널 ID. **아직 쓰지 않음**(§4.4) — 부하 테스트에서 필요하면 넣는다 |
 | `rl:{scope}:{key}` | String (카운터) | 구간 길이 | Rate limit (ADM-04). `SET NX EX` + `INCR`를 MULTI 하나로 |
 | `rl:login-email:{sha256(email)}` | String (카운터) | 15분 (5번째 실패 시점부터 다시 15분) | AUTH-02 로그인 잠금. argon2 검증 **전에** INCR로 판정, 5회 초과 시도는 검증 없이 423. 성공하면 삭제. 계정이 없는 이메일도 같은 규칙 |
-| `bull:*` | BullMQ | – | (M3 이후 검토) 파일 후처리·이메일 다이제스트 등 규모가 큰 큐. M2의 알림·초대 메일은 PG `jobs` 아웃박스(§3.8)로 처리한다 |
+| `bull:*` | BullMQ | – | **쓰지 않음.** M3의 파일 후처리·푸시·이메일 다이제스트도 PG `jobs` 아웃박스(§3.8, 레인별 동시 실행)로 처리한다. 처리량이 부족해지면 다시 검토 |
 
 ---
 
@@ -649,7 +687,9 @@ DELETE FROM mention_inbox
 - 운영 DB에 인덱스를 추가할 때는 `CREATE INDEX CONCURRENTLY`를 쓴다(별도 마이그레이션, 트랜잭션 밖에서 실행).
 - 시드(`pnpm db:seed`): 사용자 30명, 워크스페이스 2개, 대화방 24개(채널 14개(워크스페이스별 `#general` 포함, 비공개 3개) + DM 8개(나에게 보내기 포함) + 그룹 DM 2개), 메시지 약 1만 건(스레드, 리액션, 파일 메타데이터, 멘션 포함). 고정 난수라 매번 같은 데이터가 나온다. 부하 테스트용 시드(`pnpm db:seed:load`)는 메시지 100만 건이고 약 5분 걸린다.
 - **구현 결과 (2026-12-08)**: 마이그레이션은 `0000_extensions`(직접) → `0001_init`(Drizzle Kit) → `0002_search_events`(직접: pg_bigm GIN 3개, COALESCE UNIQUE 2개, `events` 파티션, `weave_ensure_event_partitions()`/`weave_drop_old_event_partitions()` 함수). 파티션을 미리 못 만든 경우에 대비해 `events_default` 파티션을 안전망으로 둔다.
+- **현재 마이그레이션 (2026-12-09, 13개)**: M1 `0000`~`0003`(세션 갱신 유예) · M2 `0004_m2_threads_reactions_activity`, `0005_m2_backfill_partial_indexes`, `0006_jobs_mail_invite`, `0007_mention_notified_jobs_dead`, `0008_backfill_mentions_notified` · M3 `0009_m3_files_push_avatar_jobs`, `0010_m3_keyword_len_check`, `0011_m3_user_level_files_jobs`(아바타 원본·`avatar.process`의 `workspace_id` NULL 허용), `0012_jobs_notify_push`.
 - **검색 성능 기준선** (메시지 100만 건, 로컬 Docker, 캐시가 데워진 상태, 05 §4.5 쿼리 그대로): 흔한 검색어(워크스페이스의 약 5%가 일치) 관련도순 260ms · 최신순 135ms, 드문 검색어 179ms, 결과 없음 14ms. SRCH-01 목표(p95 1초)를 만족한다. 시드 문장 종류가 적어 실제 분포와 다르므로 운영 데이터로 다시 잰다.
+- **M3 QA 측정 (2026-12-09, 화면에서 검색까지, `tests/e2e/specs/perf/srch01.spec.ts`)**: p95 649ms, 가장 느린 검색어 "배포" 815ms. 결과가 많은 검색어는 여유가 작다(00 열린 질문).
 
 ---
 

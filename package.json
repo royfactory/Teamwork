@@ -24,7 +24,8 @@
     "db:generate": "pnpm --filter @weave/db generate",
     "db:migrate": "pnpm --filter @weave/db build && pnpm --filter @weave/db migrate",
     "db:seed": "pnpm --filter @weave/db build && pnpm --filter @weave/db seed",
-    "db:seed:load": "pnpm --filter @weave/db build && pnpm --filter @weave/db seed --reset --messages=1000000"
+    "db:seed:load": "pnpm --filter @weave/db build && pnpm --filter @weave/db seed --reset --messages=1000000",
+    "docs:pdf": "pnpm --filter @weave/docs-pdf build"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

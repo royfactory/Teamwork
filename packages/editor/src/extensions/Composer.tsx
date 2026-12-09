@@ -44,7 +44,14 @@ export interface ComposerProps {
   onUserInput?: () => void;
   /** 저장된 문서(임시 저장·편집)의 :이모지:를 글자로 보여줄 때 */
   emojiChar?: (name: string) => string | undefined;
+  /** FILE-01 붙여넣기·끌어다 놓은 파일 (스크린샷 포함). 있으면 에디터가 파일을 받지 않고 넘긴다 */
+  onFiles?: (files: File[]) => void;
+  /** FILE-01 첨부가 있으면 본문 없이도 Enter로 보낸다 (빈 문단 하나, 04 §6.2) */
+  allowEmptySubmit?: boolean;
 }
+
+/** 파일만 보낼 때의 본문: 빈 문단 하나 (SendMessageBody 계약) */
+export const EMPTY_DOC = { type: 'doc', content: [{ type: 'paragraph' }] } as unknown as Doc;
 
 /** 문서 안 emoji 노드에 표시용 char를 붙인다 (저장할 때 cleanJson이 다시 뺀다) */
 function withEmojiChars(doc: unknown, emojiChar?: (name: string) => string | undefined): unknown {
@@ -82,8 +89,13 @@ export const docLength = (doc: Doc | null) => (doc ? [...docToPlainText(doc)].le
  * Enter와 전송 버튼이 같이 쓰는 전송 처리 (MSG-01).
  * 비었거나 40,000자를 넘으면 보내지 않는다. onSubmit이 false가 아니면 입력창을 비운다.
  */
-export function submitComposer(editor: Editor, onSubmit: (doc: Doc) => boolean | void): boolean {
-  const doc = toDoc(editor.getJSON());
+export function submitComposer(
+  editor: Editor,
+  onSubmit: (doc: Doc) => boolean | void,
+  allowEmpty = false,
+): boolean {
+  let doc = toDoc(editor.getJSON());
+  if (!doc && allowEmpty && !editor.getText().trim()) doc = EMPTY_DOC;
   if (!doc || docLength(doc) > LIMITS.messageMaxLength) return false;
   const clear = onSubmit(doc);
   if (clear !== false) editor.commands.clearContent(true);
@@ -106,6 +118,8 @@ export function Composer({
   onSuggestPicked,
   onUserInput,
   emojiChar,
+  onFiles,
+  allowEmptySubmit,
 }: ComposerProps) {
   const handlers = useRef({
     onSubmit,
@@ -115,6 +129,8 @@ export function Composer({
     suggest,
     onSuggestPicked,
     onUserInput,
+    onFiles,
+    allowEmptySubmit,
   });
   handlers.current = {
     onSubmit,
@@ -124,6 +140,8 @@ export function Composer({
     suggest,
     onSuggestPicked,
     onUserInput,
+    onFiles,
+    allowEmptySubmit,
   };
   const [view, setView] = useState<SuggestView | null>(null);
   const listId = `weave-suggest-${useId().replace(/:/g, '')}`;
@@ -163,7 +181,11 @@ export function Composer({
               if (editor.view.composing) return false;
               // 코드블록·리스트 안에서는 줄바꿈 (Shift 없이도)
               if (editor.isActive('codeBlock') || editor.isActive('listItem')) return false;
-              submitComposer(editor, (doc) => handlers.current.onSubmit(doc));
+              submitComposer(
+                editor,
+                (doc) => handlers.current.onSubmit(doc),
+                handlers.current.allowEmptySubmit,
+              );
               return true;
             },
             'Shift-Enter': ({ editor }) =>
@@ -195,6 +217,20 @@ export function Composer({
         role: 'textbox',
         class:
           'weave-composer min-h-[22px] max-h-[50vh] overflow-y-auto px-3 py-2 focus:outline-none',
+      },
+      // FILE-01 붙여넣은 파일(스크린샷)·끌어다 놓은 파일은 첨부로 넘긴다
+      handlePaste: (_view, event) => {
+        const files = Array.from(event.clipboardData?.files ?? []);
+        if (!files.length || !handlers.current.onFiles) return false;
+        handlers.current.onFiles(files);
+        return true;
+      },
+      handleDrop: (_view, event) => {
+        const files = Array.from((event as DragEvent).dataTransfer?.files ?? []);
+        if (!files.length || !handlers.current.onFiles) return false;
+        event.preventDefault();
+        handlers.current.onFiles(files);
+        return true;
       },
     },
     onUpdate: ({ editor, transaction }) => {

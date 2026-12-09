@@ -12,6 +12,7 @@ import { useRail } from '../stores/rail';
 import { useSession } from '../stores/session';
 import { useWorkspaces } from '../stores/workspace';
 import { wsUrl } from '../lib/basePath';
+import { clientType, notifyPermission, showNotification } from '../features/notifications/notifier';
 
 // WebSocket 클라이언트 (04 §7, RT-01 ~ RT-06)
 // - 연결은 하나. 참여한 모든 워크스페이스 이벤트를 받는다
@@ -90,14 +91,29 @@ class RealtimeSocket {
 
   /** PRES-01 활동 상태와 지금 보는 대화방 */
   sendFocus(state: 'active' | 'idle' | 'hidden', wid: string | null, channelId: string | null) {
-    const f = { t: 'focus' as const, state, wid, channelId };
+    // NOTI-04 서버가 알림을 보낼 한 연결을 고른다: 데스크톱 > 웹, 권한이 granted인 연결만
+    const f = {
+      t: 'focus' as const,
+      state,
+      wid,
+      channelId,
+      clientType: clientType(),
+      notifyPermission: notifyPermission(),
+    };
     const same =
       this.lastFocus &&
       this.lastFocus.state === state &&
       this.lastFocus.wid === wid &&
-      this.lastFocus.channelId === channelId;
+      this.lastFocus.channelId === channelId &&
+      this.lastFocus.notifyPermission === f.notifyPermission;
     this.lastFocus = f;
     if (!same) this.send(f);
+  }
+
+  /** NOTI-04 알림 권한이 바뀌었을 때 같은 focus를 새 권한으로 다시 보낸다 */
+  resendFocus() {
+    const f = this.lastFocus;
+    if (f) this.sendFocus(f.state, f.wid ?? null, f.channelId ?? null);
   }
 
   /** 4008로 끊긴 뒤 사용자가 [다시 연결]을 눌렀을 때 */
@@ -182,6 +198,8 @@ class RealtimeSocket {
               .addTyping(typingKey(f.wid, f.data.channelId, f.data.threadRootId), f.data.userId);
         } else if (f.type === 'presence')
           usePresence.getState().setPresence(f.data.userId, f.data.presence);
+        // NOTI-04 서버가 고른 한 연결에만 온다 → OS 알림
+        else if (f.type === 'notification') showNotification(f.data);
         break;
       }
       case 'event': {
@@ -194,6 +212,12 @@ class RealtimeSocket {
               typingKey(e.wid, e.data.message.channelId, e.data.message.threadRootId),
               e.data.message.userId,
             );
+        // AUTH-06·NOTI-05 내 프로필(아바타·방해금지)이 다른 기기에서 바뀌었다
+        if (e.type === 'user.updated') {
+          const cur = useSession.getState().me;
+          if (cur && cur.id === e.data.user.id)
+            useSession.setState({ me: { ...cur, ...e.data.user } });
+        }
         if (store.byWs[e.wid]) {
           store.apply(e);
           // THR-04/05 다른 사람의 답글·내 팔로우 변화 → 사이드바 "스레드" 수를 다시 받는다

@@ -49,6 +49,10 @@ const TEXT_PAIRS: Array<[string, string, number]> = [
   ['--text-on-brand', '--badge-mention', 4.5],
   ['--text-on-brand', '--bg-sidebar-active', 4.5],
   ['--text-on-brand', '--bg-tooltip', 4.5],
+  // SRCH-01 검색어 강조 (bg.highlight 위 링크 색 글자)
+  ['--text-link', '--bg-highlight', 4.5],
+  // FILE-02 라이트박스 위 흰 글자·버튼
+  ['--text-on-brand', '--bg-lightbox', 4.5],
   ['--text-on-brand', '--action-danger-hover', 4.5],
   ['--text-on-brand', '--badge-count', 4.5],
   // 06 §5.2 자동완성·빠른 전환기 현재 항목 막대, 멘션 메시지 막대 (비텍스트)
@@ -67,6 +71,12 @@ const TEXT_PAIRS: Array<[string, string, number]> = [
   ['--text-secondary', '--bg-highlight', 4.5],
   ['--text-tertiary', '--bg-highlight', 4.5],
   ['--text-sidebar', '--bg-sidebar', 4.5],
+  // NOTI-04 사이드바 위 배너(surface=sidebar): 레일 색 면의 글자, 사이드바와의 경계(text.sidebar-muted 테두리)
+  ['--text-sidebar', '--bg-rail', 4.5],
+  ['--text-sidebar-muted', '--bg-rail', 4.5],
+  ['--text-sidebar-muted', '--bg-sidebar', 3.0],
+  // SRCH-01 상단 검색창(레일 색 띠) 테두리·자리표시 글자
+  ['--text-sidebar-muted', '--bg-rail', 3.0],
   ['--text-sidebar-muted', '--bg-sidebar', 4.5],
   ['--status-online', '--bg-sidebar', 3.0],
   ...[1, 2, 3, 4, 5, 6].map((i): [string, string, number] => [
@@ -92,6 +102,9 @@ const LIGHT_ONLY: Array<[string, string, number]> = [
   ['--border-strong', '--bg-subtle', 3.0],
   ['--text-tertiary', '--bg-mention', 4.5],
   ['--text-link', '--bg-mention', 4.5],
+  // NOTI-04 info 배너(blue-50) 본문·버튼 글자
+  ['--text-primary', '--bg-mention', 4.5],
+  ['--text-secondary', '--bg-mention', 4.5],
 ];
 const DARK_ONLY: Array<[string, string, number]> = [
   ['--border-strong', '--bg-canvas', 3.0],

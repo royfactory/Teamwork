@@ -75,6 +75,7 @@ pnpm infra:down        # infra:reset 은 로컬 데이터 삭제 (먼저 사용�
 - 영역별 서브에이전트: `backend-engineer`, `frontend-engineer`, `desktop-engineer`, `qa-engineer`
 - 머지 전 검토: 권한, 파일, 인증을 건드렸으면 `security-reviewer`, UI를 건드렸으면 `design-reviewer`
 - 03 문서의 인수 조건 체크박스는 해당 테스트가 통과했을 때만 `[x]`로 바꾼다.
+- 단계(구현 → 검토 → QA)가 끝나면 `doc-steward`가 설계서를 점검·정리하고 PDF(`document/pdf/세아위브-설계서.pdf`, `pnpm docs:pdf`)를 만든다. 사용자는 설계서를 PDF로 읽는다. 구현 에이전트가 작업 중일 때는 실행하지 않는다.
 
 ## 용어
 

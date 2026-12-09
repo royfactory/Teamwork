@@ -120,6 +120,7 @@ CI 로고 이미지는 픽셀을 분석했고, 사이트 색과 글꼴은 HTML�
 | `status.away` | `ink-400` (canvas 3.15, sidebar 4.08) | 자리 비움 원 테두리 (PRES-01) |
 | `bg.highlight` | `amber-50 #FDF6E3` | 검색이나 링크로 점프한 메시지를 잠시 강조 (MSG-09) |
 | `bg.tooltip` | `ink-900 #181B31` (다크도 같음, `border.default` 테두리) | 툴팁 배경 + 흰 `caption` (§5.1 Tooltip) |
+| `bg.lightbox` / `bg.lightbox-hover` | `ink-950 #0F1120` (다크도 같음). 라이트박스 배경은 92%, 이미지 격자 "+N" 덮개는 70%, GIF 배지 80% / 버튼 호버 `rgba(255,255,255,0.12)` | 흰 글자·아이콘 (FILE-02, 2026-12-09 추가) |
 | `code.keyword` / `string` / `number` / `function` / `type` / `comment` | `#8A3FA0` / `#2D6E2D` / `#A4471C` / `blue-700` / `#2F7570` / `ink-500` | 코드블록 구문 강조 (MSG-02, §5.3). 배경은 `bg.subtle` |
 | `text.primary` | `ink-900 #181B31` | 본문, 제목 |
 | `text.secondary` | `ink-600 #4A5070` | 보조 정보 (채널 주제, 메타) |
@@ -211,6 +212,10 @@ CI 로고 이미지는 픽셀을 분석했고, 사이트 색과 글꼴은 HTML�
 | 다크 `text.sidebar` / `bg.sidebar` (#C9DDEE / #00243F) | 11.37 | AAA |
 | 다크 `status.online` / `bg.sidebar` (#1E9E6A / #00243F) | 4.65 | 비텍스트 3:1 충족 |
 | 흰 텍스트 / `bg.tooltip` (#FFF / #181B31) | 16.94 | AAA |
+| 흰 텍스트 / `bg.lightbox` (#FFF / #0F1120, FILE-02) | 18.73 | AAA |
+| `text.sidebar` · `text.sidebar-muted` / `bg.rail` (사이드바 배너·검색창) · `text.sidebar-muted` / `bg.sidebar` (배너 테두리) | 라이트 11.37 · 6.99 · 5.66 / 다크 13.73 · 8.43 · 6.99 | AAA · AA · 비텍스트 3:1 충족 |
+| `text.primary` · `text.secondary` / `bg.mention` 라이트 (info 배너, NOTI-04) | 15.21 · 7.06 | AAA · AAA |
+| `text.link` / `bg.highlight` (검색 강조 위 링크) · 다크 (#70B4E3 / #2E2A14) | 6.19 · 6.40 | AA |
 | `text.primary` / `bg.highlight` (#181B31 / #FDF6E3) · 다크 (#E3EAF2 / #2E2A14) | 15.70 · 11.88 | AAA |
 | `text.tertiary` / 다크 `bg.highlight` (#7F94AA / #2E2A14) | 4.61 | AA |
 | 구문 강조 / `bg.subtle` 라이트 (keyword·string·number·function·type·comment) | 5.81 · 5.67 · 5.48 · 6.10 · 4.92 · 4.96 | AA |
@@ -247,6 +252,7 @@ CI 로고 이미지는 픽셀을 분석했고, 사이트 색과 글꼴은 HTML�
 --font-mono: "JetBrains Mono", D2Coding, ui-monospace, Menlo, Consolas, monospace;
 ```
 - **글꼴 파일은 직접 호스팅한다**(`apps/web/public/fonts`). CDN을 쓰지 않는 이유는 사내망과 데스크톱 오프라인 환경에서도 같은 글꼴을 보장하기 위해서다.
+  - 현황(2026-12-09): 아직 글꼴 파일을 넣지 않아 웹은 시스템 글꼴(Apple SD Gothic Neo, Malgun Gothic)로 보인다. 넣을 시점은 00 열린 질문. 설계서 PDF는 `tools/docs-pdf`가 Pretendard를 따로 쓴다.
 - 다이나믹 서브셋(`pretendard-dynamic-subset`)을 써서 첫 로딩 용량을 줄인다. `font-display: swap`.
 - 한글 본문은 `word-break: keep-all`(단어 단위 줄바꿈)로 하고, URL 같은 긴 문자열은 `overflow-wrap: anywhere`로 처리한다.
 
@@ -343,7 +349,7 @@ CI 로고 이미지는 픽셀을 분석했고, 사이트 색과 글꼴은 HTML�
 | **Menu / ContextMenu** | | 키보드 이동, 단축키 표시 | `radius-lg`, `shadow-md` |
 | **Modal / Dialog** | `sm 440`, `md 560`, `lg 720` | | `radius-xl`(20px), 위험 동작은 확인 다이얼로그 (UX-03) |
 | **Toast** | `info`, `success`, `error` | 5초 후 자동으로 닫힘, [실행 취소] 액션 | 화면 좌하단 |
-| **Banner** | `info`(blue-50), `warning`(amber-50), `offline`(ink-900) | | "연결 중…" (RT-04), 알림 권한 요청 (NOTI-04) |
+| **Banner** | `info`(blue-50), `warning`(amber-50), `offline`(ink-900) · 면 `canvas`(기본) / `sidebar`(레일 색 면 + `text.sidebar` 글자 + `text.sidebar-muted` 1px 테두리: 다크의 반투명 `bg.mention`은 사이드바와 구분되지 않는다) | 닫기(선택), 동작 버튼 줄 | "연결 중…" (RT-04), 알림 권한 요청 (NOTI-04, 사이드바 맨 위. 닫으면 이 기기에서 다시 보이지 않는다), 검색어 안내 (SRCH-02 warning). 아이콘 + 문구로 알리고 색만으로 구분하지 않는다. `live`면 `role="status"` |
 | **Tabs** | `underline`, `pill` | | 검색 결과 탭, Activity 필터 |
 | **Skeleton** | 메시지 / 사이드바 항목 | | 로딩 상태 (UX-01) |
 | **EmptyState** | 일러스트 + 제목 + 설명 + CTA | | `brand.gradient`는 일러스트 배경에만 (UX-02) |
@@ -373,11 +379,17 @@ CI 로고 이미지는 픽셀을 분석했고, 사이트 색과 글꼴은 HTML�
 | **DateDivider** | 가운데 pill(`caption` 600, 흰 배경 + border), 스크롤하면 상단에 고정 | MSG-08 |
 | **NewMessagesDivider** | red-600 1px 선 + 오른쪽 "새 메시지" 라벨 | MSG-08 |
 | **JumpToLatest** | 하단 가운데 떠 있는 pill. "↓ 새 메시지 N개", blue-600 | MSG-09 |
-| **FileCard** | 형식 아이콘 40 · 파일명(말줄임) · 크기 · 다운로드 · 업로드 진행 막대(blue-600) · 취소 | FILE-01, 03 |
+| **FileCard** | 형식 아이콘 40 · 파일명(말줄임) · 크기 · 다운로드 · 업로드 진행 막대(blue-600) · 취소 · 최대 폭 480(§4.2) | FILE-01, 03 |
+| ↳ 상태 | 업로드 중(하단 4px 진행 막대 `role="progressbar"` + "업로드 중" 문구) / 처리 중("처리 중…") / 실패(`text.danger` 테두리 + "업로드 실패: 이유") / 미리보기 가능(PDF·동영상: 이름이 링크 색 + 밑줄 버튼) / 다운로드(아이콘 링크, 이름 "다운로드: 파일명"). 진행 막대 전환은 `motion-reduce`에서 끈다 | |
 | **ImageGrid / Lightbox** | 1장(최대 360), 2~4장 격자, 5장 이상은 "+N" · 라이트박스는 ink-950 92% 배경 | FILE-02 |
+| ↳ 규칙 | 크기(width/height)를 알면 그 비율로 자리를 먼저 잡는다(불러온 뒤 튀지 않게). 1장은 `object-contain`, 격자는 정사각 `object-cover`, 마지막 칸 "+N"은 `bg.lightbox` 70% + 흰 글자, 버튼 이름 "(파일명) 외 이미지 N장 더 보기". 처리 중이면 `bg.subtle` 자리 + "처리 중…". **GIF**: 기본 재생(원본), `prefers-reduced-motion`이면 정지 썸네일(설정을 바꾸면 바로 따른다, matchMedia 구독). 칸 왼쪽 아래 "GIF" 토글 버튼(재생/정지 아이콘, `aria-pressed`, 이름 "GIF 재생: 파일명") — 5초 넘게 움직이는 내용은 멈출 수 있어야 한다(WCAG 2.2.2). **라이트박스**: 확대는 화면에 맞춘 크기 × 1.5/2/3배의 실제 width/height(transform 아님)로, 넘치면 auto margin이 0이 되어 모든 가장자리에 스크롤로 닿는다. 확대하면 스크롤 영역(`tabIndex 0`, region "확대한 이미지…")으로 포커스가 가고 방향키는 스크롤, 이미지 넘기기는 PageUp/PageDown·버튼(확대하지 않았으면 ←/→도). 확대·축소 버튼 이름에 지금 배율("확대 (지금 150%)"), 바뀌면 polite로 알린다. 첫·마지막에서 이전/다음은 `aria-disabled`(포커스 유지), 넘기면 "파일명, 2 / 5"를 polite로. Esc 닫기, 닫으면 연 칸으로 포커스 복귀. z-40(위에 뜨는 확인 대화상자가 z-50). 흰 아이콘 버튼 + 흰 포커스 링, 호버 `bg.lightbox-hover` (`text.on-brand` / `bg.lightbox` 대비 검사) | |
+| **DropOverlay** | 대화방 화면 전체·스레드 패널 전체(스레드 모아보기는 항목마다)가 드롭 영역이고, 놓은 파일은 그 영역 작성기의 업로드로 간다. 영역 안쪽 8px에 점선 2px `action.primary` + `bg.mention` 90% + "여기에 놓아 업로드"(`text.link` 600). 장식(`aria-hidden`) — 키보드 사용자는 📎 버튼. 영역 밖에 놓은 파일은 브라우저가 열지 않게 막는다 | FILE-01 |
+| ↳ 업로드 알림 | 작성기마다 늘 있는 낭독 영역: 거절(크기·개수·빈 파일)은 `role=alert`(보이는 줄 + [닫기]), 완료·실패는 polite. 진행률은 읽지 않는다(막대의 `aria-valuenow`만). 실패 카드에 [다시 시도] | FILE-01 |
 | **ProfileCard** | 아바타 192 · 이름 · 직함 · 상태 · 현지 시간 · [메시지 보내기] primary | PRES-04 |
 | **QuickSwitcher** | 모달 `md`, 상단 검색 입력, 결과 그룹(최근, 채널, 사람), 키 힌트 푸터 | SRCH-03 |
 | **SearchResultCard** | 대화방 · 작성자 · 시간 · 본문(검색어는 `bg.highlight` 표시) | SRCH-01 |
+| ↳ 규칙 | 카드 전체가 원문 링크(`<a href>`, 기준 경로 포함, 수정 키는 새 탭). 강조는 `<mark>` + `bg.highlight` + 굵기 600(색만으로 구분하지 않는다), 평문(`contentText`)과 구간으로 그리며 HTML을 만들지 않는다(`@weave/editor` `HighlightedText`). 긴 본문은 첫 강조 앞뒤 240자. 스레드 답글이면 테두리 칩 "스레드 답글". 필터 칩은 `bg.mention` + `border.selected` + `text.link`, 누르면 뺀다 | |
+| **SearchBar** | 레일 색 상단 띠(높이 40) 가운데 최대 560, 입력 높이 28(`radius-md`), 테두리 `text.sidebar-muted`(레일 위 3:1 이상), 배경 `bg.sidebar-hover`, 단축키 kbd는 `caption`(12px) + 1px 테두리. combobox 패턴: `role=combobox` + `aria-expanded`·`aria-controls`·`aria-activedescendant`. 비어 있을 때 누르면 최근 검색어 listbox(↓로 들어가 ↑/↓, Enter 검색, Delete 삭제, 마우스는 ✕), `from:@`·`in:#`·`in:@` 뒤에서는 Autocomplete | SRCH-01, 02, 05 |
 | **ActivityItem** | 종류 아이콘 · 행위자 · 요약 · 대화방 · 시간 · 안 읽음 점 | NOTI-02 |
 | **StatusPicker** | 이모지 · 텍스트 · 프리셋 목록 · 만료 선택 | PRES-03 |
 

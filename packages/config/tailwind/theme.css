@@ -18,6 +18,8 @@
   --color-mention: var(--bg-mention);
   --color-highlight: var(--bg-highlight);
   --color-tooltip: var(--bg-tooltip);
+  --color-lightbox: var(--bg-lightbox);
+  --color-lightbox-hover: var(--bg-lightbox-hover);
   --color-mention-bar: var(--bg-mention-bar);
   --color-broadcast: var(--bg-broadcast);
   --color-fg-broadcast: var(--text-broadcast);

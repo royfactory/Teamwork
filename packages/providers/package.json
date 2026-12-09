@@ -20,12 +20,16 @@
     "test:integration": "WEAVE_TEST_KIND=integration vitest run"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1186.0",
+    "@aws-sdk/s3-request-presigner": "3.1186.0",
     "@weave/shared": "workspace:*",
-    "nodemailer": "10.6.4"
+    "nodemailer": "10.6.4",
+    "web-push": "4.0.0"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
     "@types/nodemailer": "8.0.2",
+    "@types/web-push": "3.6.4",
     "@weave/config": "workspace:*",
     "testcontainers": "12.2.2",
     "typescript": "6.0.3",

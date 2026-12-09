@@ -45,6 +45,17 @@ export function timeLabel(iso: string, timeZone: string): string {
   return fmt(LOCALE, { timeZone, hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 }
 
+/**
+ * 목록(검색 결과·Activity·스레드)의 시각: 오늘이면 "오후 3:20", 아니면 "어제 오후 3:20" /
+ * "12월 5일 (목) 오후 3:20" — 날짜 없이 시각만 보이면 언제인지 알 수 없다
+ */
+export function whenLabel(iso: string, timeZone: string, now = new Date()): string {
+  const time = timeLabel(iso, timeZone);
+  return dayKey(iso, timeZone) === dayKey(now.toISOString(), timeZone)
+    ? time
+    : `${dayLabel(iso, timeZone, now)} ${time}`;
+}
+
 /** 마우스를 올렸을 때 전체 날짜와 시간 */
 export function fullLabel(iso: string, timeZone: string): string {
   return fmt(LOCALE, { timeZone, dateStyle: 'full', timeStyle: 'short' }).format(new Date(iso));

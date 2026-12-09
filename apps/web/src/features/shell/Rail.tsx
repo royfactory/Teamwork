@@ -1,4 +1,5 @@
 import type { WorkspaceDto } from '@weave/shared';
+import { avatarSrc } from '../../lib/avatar';
 import { Avatar, IconButton, Menu, WorkspaceRailItem } from '@weave/ui';
 import { LogOut, Plus, Settings } from 'lucide-react';
 import { useNavigate } from 'react-router';
@@ -7,6 +8,8 @@ import { railSummary, useRail } from '../../stores/rail';
 import { useSession } from '../../stores/session';
 import { useWorkspaces } from '../../stores/workspace';
 import { appPath } from '../../lib/basePath';
+import { whenLabel } from '../../lib/format';
+import { useInDnd } from '../presence/ProfileCard';
 
 const MOD =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
@@ -20,6 +23,9 @@ export function Rail({
   onLogout,
   onStatus,
   onToggleAway,
+  onDnd,
+  onResumeNotifications,
+  onNotificationSettings,
 }: {
   workspaces: WorkspaceDto[];
   activeId: string;
@@ -30,8 +36,15 @@ export function Rail({
   onStatus: () => void;
   /** PRES-01 수동 자리비움 토글 */
   onToggleAway: () => void;
+  /** NOTI-05 알림 일시 중지(방해금지) 대화상자 */
+  onDnd: () => void;
+  /** NOTI-05 방해금지 바로 해제 */
+  onResumeNotifications: () => void;
+  /** NOTI-03 알림 설정 */
+  onNotificationSettings: () => void;
 }) {
   const me = useSession((s) => s.me);
+  const dnd = useInDnd(me);
   const away = useWorkspaces((s) => s.byWs[activeId]?.manualAway ?? false);
   const navigate = useNavigate();
   const byWs = useWorkspaces((s) => s.byWs);
@@ -91,7 +104,12 @@ export function Rail({
             <button
               type="button"
               aria-label={t('me.menuWithState', {
-                state: away ? t('presence.away') : t('presence.online'),
+                state: [
+                  away ? t('presence.away') : t('presence.online'),
+                  dnd ? t('presence.dnd') : null,
+                ]
+                  .filter(Boolean)
+                  .join(', '),
               })}
               title={t('me.menu')}
               className="rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg-on-brand"
@@ -99,9 +117,9 @@ export function Rail({
               <Avatar
                 userId={me.id}
                 name={me.name}
-                src={me.avatarUrl}
+                src={avatarSrc(me, 32)}
                 size={32}
-                presence={away ? 'away' : 'online'}
+                presence={dnd ? 'dnd' : away ? 'away' : 'online'}
                 presenceSurface="rail"
               />
             </button>
@@ -113,6 +131,15 @@ export function Rail({
               label: away ? t('presence.setAuto') : t('presence.setAway'),
               onSelect: onToggleAway,
             },
+            'separator',
+            dnd && me.dndUntil
+              ? {
+                  key: 'dnd-off',
+                  label: t('dnd.resumeUntil', { time: whenLabel(me.dndUntil, me.timezone) }),
+                  onSelect: onResumeNotifications,
+                }
+              : { key: 'dnd', label: t('dnd.pauseMenu'), onSelect: onDnd },
+            { key: 'notify', label: t('settings.notifications'), onSelect: onNotificationSettings },
           ]}
         />
       )}

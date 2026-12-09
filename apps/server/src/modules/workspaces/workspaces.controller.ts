@@ -10,6 +10,7 @@ import {
 } from '@weave/db';
 import {
   CreateWorkspaceBody,
+  LIMITS,
   type BootstrapResponse,
   type CreateWorkspaceResponse,
   type WorkspaceDto,
@@ -32,6 +33,7 @@ import { dmMemberMap, isDm, toChannelDto } from '../channels/channel.repo.js';
 import { writeMessage } from '../messages/message.writer.js';
 import { unreadActivityCounts } from '../activity/activity.repo.js';
 import { myDrafts } from '../drafts/drafts.js';
+import { toNotificationPrefs } from '../notifications/notifications.controller.js';
 import { unreadThreadCount } from '../threads/threads.service.js';
 import { toUserDto } from '../users/user.mapper.js';
 
@@ -196,6 +198,10 @@ export class WorkspacesController {
       .where(and(eq(workspaceMembers.workspaceId, wid), eq(workspaceMembers.status, 'active')));
 
     const meRow = members.find((m) => m.u.id === actor.userId)?.u;
+    const [memberRow] = await this.db
+      .select()
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, wid), eq(workspaceMembers.userId, actor.userId)));
     const [threadsUnread, activityUnread, drafts] = await Promise.all([
       unreadThreadCount(this.db, wid, actor.userId),
       unreadActivityCounts(this.db, wid, [actor.userId]),
@@ -218,6 +224,8 @@ export class WorkspacesController {
       threads: { unreadCount: threadsUnread },
       activity: { unreadCount: activityUnread.get(actor.userId) ?? 0 },
       drafts,
+      ...(memberRow ? { notifications: toNotificationPrefs(memberRow) } : {}),
+      limits: { maxFileSizeMb: w.settings.maxFileSizeMb ?? LIMITS.fileMaxSizeMbDefault },
       eventSeq: counter.lastSeq,
     };
   }

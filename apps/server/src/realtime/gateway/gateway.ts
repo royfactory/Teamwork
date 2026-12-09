@@ -14,6 +14,7 @@ import {
   TIMINGS,
   type Audience,
   type EphemeralPayload,
+  type NotificationPayload,
   type PresenceState,
   type ServerFrame,
 } from '@weave/shared';
@@ -389,10 +390,14 @@ export class Gateway {
       state: 'active' | 'idle' | 'hidden';
       wid?: string | null | undefined;
       channelId?: string | null | undefined;
+      clientType?: 'web' | 'desktop' | undefined;
+      notifyPermission?: 'granted' | 'denied' | 'default' | undefined;
     },
   ) {
     if (!this.allow(conn, 'focus', [30, 10_000])) return;
     conn.presence.state = f.state;
+    if (f.clientType) conn.presence.clientType = f.clientType;
+    if (f.notifyPermission) conn.presence.notifyPermission = f.notifyPermission;
     conn.presence.focusWid = f.wid ?? null;
     conn.presence.focusChannelId = f.channelId ?? null;
     if (f.state === 'active') conn.presence.lastActiveAt = Date.now();
@@ -581,6 +586,19 @@ export class Gateway {
     }
     if (channel.startsWith('user:')) {
       const msg = JSON.parse(raw) as { type: string; sessionId?: string };
+      // NOTI-04 Worker가 고른 연결 한 곳에 알림을 띄운다
+      if (msg.type === 'notify') {
+        const m = msg as { connId?: string; payload?: NotificationPayload };
+        for (const c of this.conns)
+          if (c.id === m.connId && m.payload)
+            this.send(c, {
+              t: 'ephemeral',
+              wid: m.payload.wid,
+              type: 'notification',
+              data: m.payload,
+            });
+        return;
+      }
       if (msg.type === 'conn.evict') {
         const id = (msg as { connId?: string }).connId;
         for (const c of this.conns) if (c.id === id) c.ws.close(4008, 'too many connections');

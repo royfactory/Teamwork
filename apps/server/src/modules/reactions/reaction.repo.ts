@@ -2,6 +2,7 @@ import { reactions } from '@weave/db';
 import { LIMITS, type MessageDto, type ReactionSummaryDto } from '@weave/shared';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../../common/db/tx.js';
+import { withFiles } from '../files/file.repo.js';
 
 /**
  * MSG-07 메시지별 리액션 요약 (05 §3.4): 이모지별 개수, 앞쪽 10명, 내가 눌렀는지. 이모지는 처음 눌린 순서.
@@ -52,4 +53,14 @@ export async function withReactions<T extends MessageDto>(
     me,
   );
   return dtos.map((d) => ({ ...d, reactions: map.get(d.id) ?? [] }));
+}
+
+/** REST 응답의 MessageDto에 리액션 요약과 첨부를 함께 채운다 (MSG-07, FILE-01) */
+export async function withMessageExtras<T extends MessageDto>(
+  db: DbOrTx,
+  wid: string,
+  dtos: T[],
+  me: string,
+): Promise<T[]> {
+  return withFiles(db, wid, await withReactions(db, wid, dtos, me));
 }

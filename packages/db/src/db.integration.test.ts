@@ -36,7 +36,7 @@ describe('마이그레이션', () => {
     const rows = await q<{ n: number }>(
       'SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations',
     );
-    expect(rows[0]!.n).toBe(9);
+    expect(rows[0]!.n).toBe(13);
   });
 
   it('다시 실행해도 아무 일도 일어나지 않는다', async () => {
@@ -44,7 +44,7 @@ describe('마이그레이션', () => {
     const rows = await q<{ n: number }>(
       'SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations',
     );
-    expect(rows[0]!.n).toBe(9);
+    expect(rows[0]!.n).toBe(13);
   });
 
   it('05 §2.1의 테이블 25개가 모두 있다', async () => {
@@ -103,6 +103,30 @@ describe('제약 조건', () => {
       { id: ws1, name: 'A', slug: 'ws-a', ownerId: userId },
       { id: ws2, name: 'B', slug: 'ws-b', ownerId: userId },
     ]);
+  });
+
+  it('NOTI-03 알림 키워드는 하나에 50자까지 (DB에서도 막는다)', async () => {
+    await expect(
+      db
+        .insert(s.workspaceMembers)
+        .values({ workspaceId: ws1, userId, notifyKeywords: ['가'.repeat(51)] }),
+    ).rejects.toMatchObject({ cause: { code: CHECK } });
+    await db
+      .insert(s.workspaceMembers)
+      .values({ workspaceId: ws2, userId, notifyKeywords: ['가'.repeat(50)] });
+  });
+
+  it('FILE-01 파일 용도는 attachment·avatar만', async () => {
+    await expect(
+      db.insert(s.files).values({
+        workspaceId: ws1,
+        uploaderId: userId,
+        name: 'x',
+        size: 1,
+        storageKey: `k-${uuidv7()}`,
+        purpose: 'other' as 'avatar',
+      }),
+    ).rejects.toMatchObject({ cause: { code: CHECK } });
   });
 
   const channel = (over: Partial<typeof s.channels.$inferInsert>) =>

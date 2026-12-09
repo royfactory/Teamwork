@@ -1,4 +1,5 @@
 import type { SuggestItem } from '@weave/editor';
+import { avatarSrc } from './avatar';
 import type { SidebarChannelDto, UserDto } from '@weave/shared';
 
 // MSG-03 / MSG-04 자동완성 항목 계산 (06 §5.2 Autocomplete, 최대 8개)
@@ -44,7 +45,7 @@ export function suggestUsers(query: string, o: UserSuggestOpts): SuggestItem[] {
       label,
       description: u.displayName ? u.name : u.title,
       hint: member ? null : o.labels.notMember,
-      icon: { kind: 'user', userId: u.id },
+      icon: { kind: 'user', userId: u.id, src: avatarSrc(u, 20) },
       insert: { type: 'mention', attrs: { kind: 'user', userId: u.id, label } },
     };
   });

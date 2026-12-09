@@ -21,6 +21,8 @@ const MATRIX: Row[] = [
   ['workspace.invite', C({ workspaceAllowsMembers: false }), false, false, false, true, true],
   ['workspace.revoke_invite_link', C({}), false, false, false, true, true],
   ['workspace.revoke_invite_link', C({ isAuthor: true }), true, true, true, true, true],
+  ['file.delete', C({}), false, false, false, true, true],
+  ['file.delete', C({ isAuthor: true }), true, true, true, true, true],
   ['message.post', C({}), false, true, true, false, false],
   ['message.edit', C({}), false, false, false, false, false],
   ['message.edit', C({ isAuthor: true }), true, true, true, true, true],

@@ -53,6 +53,7 @@ export default tseslint.config(
     ignores: [
       '**/dist/**',
       '**/dist-proxied/**',
+      'tools/docs-pdf/.out/**',
       '**/coverage/**',
       '**/.turbo/**',
       '**/node_modules/**',
@@ -75,6 +76,9 @@ export default tseslint.config(
     files: ['apps/web/**', 'packages/ui/**', 'packages/editor/**'],
     languageOptions: { globals: { ...globals.browser } },
   },
+
+  // 도구 스크립트: Playwright page.evaluate 안에서 브라우저 전역을 쓴다
+  { files: ['tools/**'], languageOptions: { globals: { ...globals.node, ...globals.browser } } },
 
   // ── 의존성 방향 (07 §2) ─────────────────────────────
   {

@@ -14,7 +14,19 @@ export const workspaceEventCounters = pgTable('workspace_event_counters', {
   lastSeq: bigint({ mode: 'number' }).notNull().default(0),
 });
 
-export const JOB_KINDS = ['notify.message', 'notify.reaction', 'mail.invite'] as const;
+export const JOB_KINDS = [
+  'notify.message',
+  'notify.reaction',
+  'mail.invite',
+  /** FILE-02/06 실제 형식 판별·썸네일 */
+  'file.process',
+  /** AUTH-06 정사각형 32/72/192 */
+  'avatar.process',
+  /** NOTI-06 15분 뒤에도 안 읽었으면 이메일 (run_at을 미래로 넣는다) */
+  'notify.email',
+  /** NOTI-04 Web Push 한 구독에 한 건 (작업 트랜잭션 밖에서 보낸다) */
+  'notify.push',
+] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /**
@@ -26,7 +38,8 @@ export const jobs = pgTable(
   'jobs',
   {
     id: id(),
-    workspaceId: uuid().notNull(),
+    /** 사용자 단위 작업(avatar.process)은 NULL */
+    workspaceId: uuid(),
     kind: text().$type<JobKind>().notNull(),
     payload: jsonb().notNull(),
     runAt: tstz().notNull().defaultNow(),

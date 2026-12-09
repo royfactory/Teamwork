@@ -14,10 +14,13 @@ export function defang(value: string, max: number): string {
   // eslint-disable-next-line no-control-regex
   const flat = value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim();
   const cut = [...flat].length > max ? `${[...flat].slice(0, max - 1).join('')}…` : flat;
-  return cut
-    .replace(/:\/\//g, '[:]//')
-    .replace(/(\S)\.(?=\S)/g, '$1[.]')
-    .replace(/@/g, '[at]');
+  return (
+    cut
+      .replace(/:\/\//g, '[:]//')
+      .replace(/(\S)\.(?=\S)/g, '$1[.]')
+      // 이메일 주소처럼 보일 때만 (멘션 "@이름"은 그대로)
+      .replace(/(\S)@(?=[^\s@]+\[\.\])/g, '$1[at]')
+  );
 }
 
 /**
@@ -29,7 +32,7 @@ export function defang(value: string, max: number): string {
 export function mailInvite(mail: MailProvider, webOrigin: string): JobHandler {
   return async (tx, _events, job) => {
     const p = job.payload as MailInviteJob;
-    if (!p.token) return;
+    if (!p.token || !job.workspaceId) return;
     const [inv] = await tx
       .select({ id: workspaceInvites.id })
       .from(workspaceInvites)

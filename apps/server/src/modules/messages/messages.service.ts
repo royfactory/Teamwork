@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { channelMembers, channels, mentionInbox, messages, type Database } from '@weave/db';
+import { channelMembers, channels, files, mentionInbox, messages, type Database } from '@weave/db';
 import {
   docHasLinks,
   docToPlainText,
@@ -33,7 +33,8 @@ import { DB } from '../../common/infra/tokens.js';
 import { can } from '../../common/permission/policy.js';
 import { Publisher } from '../../realtime/publisher/publisher.js';
 import { requireReadable } from '../channels/channel.repo.js';
-import { withReactions } from '../reactions/reaction.repo.js';
+import { withFiles } from '../files/file.repo.js';
+import { withMessageExtras } from '../reactions/reaction.repo.js';
 import { toMessageDto, type MessageRow } from './message.mapper.js';
 import { prepareDoc, syncMentions } from './mentions.js';
 import { threadSummary, writeMessage, type NotifyMessageJob } from './message.writer.js';
@@ -53,9 +54,11 @@ export async function recountThread(tx: Tx, wid: string, rootId: string) {
   return root;
 }
 
-function plain(doc: Doc): string {
+/** allowEmpty: FILE-01 파일만 보내는 메시지 */
+function plain(doc: Doc, allowEmpty = false): string {
   const text = docToPlainText(doc);
-  if (text.length === 0) throw new DomainError('VALIDATION_FAILED', '빈 메시지는 보낼 수 없습니다');
+  if (text.length === 0 && !allowEmpty)
+    throw new DomainError('VALIDATION_FAILED', '빈 메시지는 보낼 수 없습니다');
   if ([...text].length > LIMITS.messageMaxLength)
     throw new DomainError(
       'VALIDATION_FAILED',
@@ -120,7 +123,7 @@ export class MessagesService {
         newer.more = (await page(gte(messages.seq, q.before), 'asc', 0)).more;
     }
     return {
-      messages: await withReactions(
+      messages: await withMessageExtras(
         this.db,
         actor.workspaceId,
         [...older.rows.reverse(), ...newer.rows].map(toMessageDto),
@@ -133,7 +136,9 @@ export class MessagesService {
 
   /** REST 응답용: 리액션 요약을 채운 MessageDto (MSG-07) */
   private async dto(actor: Actor, m: MessageRow): Promise<MessageDto> {
-    return (await withReactions(this.db, actor.workspaceId, [toMessageDto(m)], actor.userId))[0]!;
+    return (
+      await withMessageExtras(this.db, actor.workspaceId, [toMessageDto(m)], actor.userId)
+    )[0]!;
   }
 
   /** THR-01 답글을 달 루트: 같은 대화방의 루트 메시지(일반 메시지)여야 한다. 루트가 삭제됐어도 스레드는 이어 쓸 수 있다 */
@@ -156,6 +161,7 @@ export class MessagesService {
       contentJson: Doc;
       threadRootId?: string | undefined;
       alsoSendToChannel?: boolean | undefined;
+      fileIds?: string[] | undefined;
     },
   ): Promise<{ message: MessageDto; created: boolean }> {
     const { channel, member } = await requireReadable(
@@ -168,7 +174,7 @@ export class MessagesService {
       throw new DomainError('FORBIDDEN', '채널에 참여해야 메시지를 보낼 수 있습니다');
     if (channel.archivedAt) throw new DomainError('CHANNEL_ARCHIVED');
     const prepared = await prepareDoc(this.db, actor.workspaceId, body.contentJson);
-    const contentText = plain(prepared.doc);
+    const contentText = plain(prepared.doc, (body.fileIds?.length ?? 0) > 0);
     const existing = await this.findByClientId(
       actor.workspaceId,
       cid,
@@ -191,9 +197,10 @@ export class MessagesService {
           mentions: prepared.mentions,
           threadRootId: body.threadRootId ?? null,
           alsoSendToChannel: body.alsoSendToChannel,
+          fileIds: body.fileIds,
         }),
       );
-      return { message: { ...toMessageDto(result), reactions: [] }, created: true };
+      return { message: await this.dto(actor, result), created: true };
     } catch (err) {
       // 동시에 같은 clientMsgId로 두 번 온 경우: UNIQUE(channel_id, user_id, client_msg_id)
       const raced = await this.findByClientId(
@@ -258,7 +265,7 @@ export class MessagesService {
     if (channel.archivedAt) throw new DomainError('CHANNEL_ARCHIVED');
     const prepared = await prepareDoc(this.db, actor.workspaceId, contentJson);
     const clean = prepared.doc;
-    const contentText = plain(clean);
+    const contentText = plain(clean, m.hasFiles);
     const { result } = await this.publisher.run(async (tx, events) => {
       const [row] = await tx
         .update(messages)
@@ -285,12 +292,12 @@ export class MessagesService {
           mentions: added,
           edited: true,
         } satisfies NotifyMessageJob);
-      const dto = toMessageDto(row);
+      const [dto] = await withFiles(tx, actor.workspaceId, [toMessageDto(row)]);
       events.emit(
         actor.workspaceId,
         'message.updated',
         { kind: 'channel', channelId: m.channelId },
-        { message: dto },
+        { message: dto! },
       );
       return row;
     });
@@ -316,6 +323,13 @@ export class MessagesService {
         .returning();
       if (!row) return;
       const wid = actor.workspaceId;
+      // FILE-05 첨부도 함께 지운다 (스토리지는 유예 뒤 Worker가 정리)
+      await tx
+        .update(files)
+        .set({ deletedAt: new Date(), deletedBy: actor.userId })
+        .where(
+          and(eq(files.workspaceId, wid), eq(files.messageId, row.id), isNull(files.deletedAt)),
+        );
       const cleared = await tx
         .delete(mentionInbox)
         .where(and(eq(mentionInbox.workspaceId, wid), eq(mentionInbox.messageId, m.id)))

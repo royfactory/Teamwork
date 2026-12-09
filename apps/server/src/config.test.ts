@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { DEV_JWT_SECRET, loadConfig } from './config.js';
 
+/** 운영에서 필수인 비밀값 (개발 기본값이 아닌 것) */
+const PROD_SECRETS = {
+  WEAVE_S3_ACCESS_KEY: 'prod-access',
+  WEAVE_S3_SECRET_KEY: 'prod-secret-value',
+  WEAVE_PUSH_VAPID_PUBLIC_KEY: 'B'.repeat(87),
+  WEAVE_PUSH_VAPID_PRIVATE_KEY: 'p'.repeat(43),
+  WEAVE_EMAIL_UNSUBSCRIBE_SECRET: 'u'.repeat(40),
+};
+
 const base = {
   WEAVE_DATABASE_URL: 'postgres://weave:weave@localhost:5432/weave',
   WEAVE_REDIS_URL: 'redis://localhost:6379',
@@ -30,12 +39,20 @@ describe('서버 환경변수', () => {
   it('AUTH-02 더미 계정 로그인은 개발에서 켜지고 운영에서는 기본으로 꺼진다', () => {
     expect(loadConfig(base).WEAVE_AUTH_PASSWORD_LOGIN).toBe(true);
     expect(
-      loadConfig({ ...base, NODE_ENV: 'production', WEAVE_INVITE_EMAIL_DOMAINS: 'sae-a.com' })
-        .WEAVE_AUTH_PASSWORD_LOGIN,
+      loadConfig({
+        ...base,
+        ...PROD_SECRETS,
+        NODE_ENV: 'production',
+        WEAVE_INVITE_EMAIL_DOMAINS: 'sae-a.com',
+      }).WEAVE_AUTH_PASSWORD_LOGIN,
     ).toBe(false);
     expect(
-      loadConfig({ ...base, NODE_ENV: 'production', WEAVE_INVITE_EMAIL_DOMAINS: 'sae-a.com' })
-        .WEAVE_COOKIE_SECURE,
+      loadConfig({
+        ...base,
+        ...PROD_SECRETS,
+        NODE_ENV: 'production',
+        WEAVE_INVITE_EMAIL_DOMAINS: 'sae-a.com',
+      }).WEAVE_COOKIE_SECURE,
     ).toBe(true);
   });
 
@@ -66,7 +83,12 @@ describe('서버 환경변수', () => {
       loadConfig({ ...base, WEAVE_INVITE_EMAIL_DOMAINS: ' Sae-A.com, sae-a.com ,sae-a.vn' })
         .WEAVE_INVITE_EMAIL_DOMAINS,
     ).toEqual(['sae-a.com', 'sae-a.vn']);
-    const prod = { ...base, NODE_ENV: 'production', WEAVE_JWT_SECRET: 'p'.repeat(40) };
+    const prod = {
+      ...base,
+      ...PROD_SECRETS,
+      NODE_ENV: 'production',
+      WEAVE_JWT_SECRET: 'p'.repeat(40),
+    };
     expect(() => loadConfig(prod)).toThrow(/WEAVE_INVITE_EMAIL_DOMAINS/);
     expect(
       loadConfig({ ...prod, WEAVE_INVITE_EMAIL_DOMAINS: 'sae-a.com' }).WEAVE_INVITE_EMAIL_DOMAINS,
@@ -84,6 +106,32 @@ describe('서버 환경변수', () => {
     ).toEqual(['https://a.example', 'https://b.example']);
     expect(() => loadConfig({ ...base, WEAVE_EXTRA_WEB_ORIGINS: 'not a url' })).toThrow(
       /WEAVE_EXTRA_WEB_ORIGINS/,
+    );
+  });
+
+  it('FILE-01 NOTI-04 NOTI-06 스토리지·VAPID·수신 거부 키는 개발 기본값이 있고, 운영에서 개발값이면 기동하지 않는다', () => {
+    const dev = loadConfig(base);
+    expect(dev).toMatchObject({ WEAVE_S3_BUCKET: 'weave-dev', WEAVE_PUSH_DRIVER: 'webpush' });
+    expect(dev.WEAVE_PUBLIC_API_URL).toBe('http://localhost:4000/api/v1');
+    const prod = {
+      ...base,
+      ...PROD_SECRETS,
+      NODE_ENV: 'production',
+      WEAVE_JWT_SECRET: 'p'.repeat(40),
+      WEAVE_INVITE_EMAIL_DOMAINS: 'sae-a.com',
+    };
+    expect(() => loadConfig(prod)).not.toThrow();
+    for (const k of [
+      'WEAVE_S3_SECRET_KEY',
+      'WEAVE_PUSH_VAPID_PRIVATE_KEY',
+      'WEAVE_EMAIL_UNSUBSCRIBE_SECRET',
+    ] as const) {
+      const { [k]: _drop, ...without } = prod;
+      expect(() => loadConfig(without)).toThrow(new RegExp(k));
+    }
+    expect(() => loadConfig({ ...prod, WEAVE_PUSH_DRIVER: 'memory' })).toThrow(/WEAVE_PUSH_DRIVER/);
+    expect(() => loadConfig({ ...base, WEAVE_EMAIL_UNSUBSCRIBE_SECRET: 'short' })).toThrow(
+      /WEAVE_EMAIL_UNSUBSCRIBE_SECRET/,
     );
   });
 });

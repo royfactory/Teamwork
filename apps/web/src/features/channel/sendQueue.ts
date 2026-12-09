@@ -22,6 +22,7 @@ const toPending = (i: OutboxItem, status: PendingMessage['status']): PendingMess
   status,
   threadRootId: i.threadRootId ?? null,
   alsoSendToChannel: !!i.alsoSendToChannel,
+  ...(i.files?.length ? { files: i.files } : {}),
 });
 const toItem = (wid: string, p: PendingMessage, auto: boolean): OutboxItem => ({
   clientMsgId: p.clientMsgId,
@@ -34,6 +35,7 @@ const toItem = (wid: string, p: PendingMessage, auto: boolean): OutboxItem => ({
   auto,
   threadRootId: p.threadRootId ?? null,
   alsoSendToChannel: !!p.alsoSendToChannel,
+  ...(p.files?.length ? { files: p.files } : {}),
 });
 
 type Result = 'sent' | 'network' | 'rejected';
@@ -50,6 +52,7 @@ async function deliver(i: OutboxItem): Promise<Result> {
         contentJson: i.contentJson,
         ...(i.threadRootId ? { threadRootId: i.threadRootId } : {}),
         ...(i.threadRootId && i.alsoSendToChannel ? { alsoSendToChannel: true } : {}),
+        ...(i.files?.length ? { fileIds: i.files.map((f) => f.id) } : {}),
       },
     );
     await outbox.remove(i.clientMsgId);

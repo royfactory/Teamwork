@@ -1,4 +1,4 @@
-import type { Doc } from '@weave/shared';
+import type { Doc, FileDto } from '@weave/shared';
 
 // RT-05 전송 대기열 보관소 (IndexedDB). 새로고침하거나 브라우저를 닫았다 열어도 보내지 못한 메시지가 남는다.
 // IndexedDB를 쓸 수 없으면(사생활 보호 모드 등) 메모리로 대신한다.
@@ -15,6 +15,8 @@ export interface OutboxItem {
   threadRootId?: string | null;
   /** THR-03 채널에도 보내기 */
   alsoSendToChannel?: boolean;
+  /** FILE-01 업로드가 끝난 파일만 큐에 넣는다 (같은 clientMsgId로 다시 보내도 같은 파일) */
+  files?: FileDto[];
   /** true: 다시 연결되면 자동으로 보낸다(네트워크 오류). false: 서버가 거절해 [재전송]을 눌러야 한다 */
   auto: boolean;
 }

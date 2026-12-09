@@ -8,6 +8,8 @@ describe('WS-03 초대 메일 사용자 입력 무력화', () => {
     );
     expect(defang('evil.example', 50)).toBe('evil[.]example');
     expect(defang('a@b.co', 50)).toBe('a[at]b[.]co');
+    // 멘션(@이름)은 그대로 둔다 (이메일 주소처럼 보일 때만 바꾼다)
+    expect(defang('@박서연 확인 부탁', 50)).toBe('@박서연 확인 부탁');
     expect(defang('끝에 점.', 50)).toBe('끝에 점.');
   });
 

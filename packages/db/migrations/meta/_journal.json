@@ -64,6 +64,34 @@
       "when": 1796740437380,
       "tag": "0008_backfill_mentions_notified",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796773516710,
+      "tag": "0009_m3_files_push_avatar_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796773517758,
+      "tag": "0010_m3_keyword_len_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796773656078,
+      "tag": "0011_m3_user_level_files_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796775889362,
+      "tag": "0012_jobs_notify_push",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,14 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { channelMembers, channels, workspaceMembers, workspaces, type Database } from '@weave/db';
+import {
+  activities,
+  channelMembers,
+  channels,
+  mentionInbox,
+  workspaceMembers,
+  workspaces,
+  type Database,
+} from '@weave/db';
 import {
   LIMITS,
   normalizeChannelName,
@@ -514,6 +522,27 @@ export class ChannelsService {
         )
         .returning({ userId: channelMembers.userId });
       if (!left) return;
+      // ADM-03 나간·내보내진 대화방의 안 읽은 멘션은 지우고 Activity는 읽음으로 (이메일·뱃지로 본문이 새지 않게)
+      await tx
+        .delete(mentionInbox)
+        .where(
+          and(
+            eq(mentionInbox.workspaceId, cur.workspaceId),
+            eq(mentionInbox.channelId, cur.id),
+            eq(mentionInbox.userId, userId),
+          ),
+        );
+      await tx
+        .update(activities)
+        .set({ readAt: new Date() })
+        .where(
+          and(
+            eq(activities.workspaceId, cur.workspaceId),
+            eq(activities.channelId, cur.id),
+            eq(activities.userId, userId),
+            isNull(activities.readAt),
+          ),
+        );
       await tx
         .update(channels)
         .set({ memberCount: sql`${channels.memberCount} - 1`, updatedAt: new Date() })

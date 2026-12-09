@@ -85,6 +85,11 @@ describe('MSG-01 전송 처리 (Enter와 전송 버튼 공용)', () => {
     submitComposer(e, () => false);
     expect(e.isEmpty).toBe(false);
   });
+  it('FILE-01 첨부가 있으면 본문 없이 빈 문단 하나로 보낸다', () => {
+    const fn = vi.fn();
+    expect(submitComposer(make('<p></p>'), fn, true)).toBe(true);
+    expect(fn).toHaveBeenCalledWith({ type: 'doc', content: [{ type: 'paragraph' }] });
+  });
 });
 
 describe('MSG-02 문서 계약 상한 (크기·깊이·노드 수)', () => {
