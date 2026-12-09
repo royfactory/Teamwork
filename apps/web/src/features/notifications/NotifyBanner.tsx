@@ -2,6 +2,7 @@ import { Banner, Button } from '@weave/ui';
 import { Bell } from 'lucide-react';
 import { useState } from 'react';
 import { t } from '../../i18n';
+import { isDesktop, useDesktopPermission } from '../../platform/desktopBridge';
 import { realtime } from '../../realtime/socket';
 import {
   bannerDismissed,
@@ -17,12 +18,28 @@ import {
  */
 export function NotifyBanner() {
   const permission = useNotifyPermission((s) => s.permission);
+  const desktop = useDesktopPermission();
   const [hidden, setHidden] = useState(bannerDismissed);
-  if (!notificationsSupported() || permission === 'granted' || hidden) return null;
   const close = () => {
     dismissBanner();
     setHidden(true);
   };
+  // DESK-02 데스크톱 앱: OS가 알림을 거부했을 때만 시스템 설정 안내 (권한을 받기 전에는 띄우지 않는다)
+  if (isDesktop()) {
+    if (hidden || !desktop.known || desktop.permission === 'granted') return null;
+    return (
+      <Banner
+        surface="sidebar"
+        className="mb-3"
+        icon={<Bell size={14} />}
+        onDismiss={close}
+        dismissLabel={t('notify.bannerDismiss')}
+      >
+        {t('desktop.osPermissionDenied')}
+      </Banner>
+    );
+  }
+  if (!notificationsSupported() || permission === 'granted' || hidden) return null;
   return (
     <Banner
       surface="sidebar"

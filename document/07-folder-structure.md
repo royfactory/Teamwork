@@ -1,7 +1,7 @@
 # 폴더 구조 및 개발 작업 환경
 
 > 기준 문서: [04-architecture.md](./04-architecture.md) §4 (이 문서가 §4를 상세화한다)
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, 실제 폴더에 맞춤) · 상태: **확정 (v1.1)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M4 점검, `apps/desktop` 실제 구조) · 상태: **확정 (v1.3)**
 
 ---
 
@@ -35,12 +35,17 @@ sae-a-weave/
 │   │       ├── platform/        # web / desktop 분기 (알림, 뱃지, 딥링크)
 │   │       └── i18n/locales/    # ko(기본), en
 │   │
-│   ├── desktop/                 # Electron 셸 — 호스팅된 웹 앱을 로드 (ADR-05)
+│   ├── desktop/                 # Electron 셸 — 호스팅된 웹 앱을 로드 (ADR-05, 04 §3.2)
 │   │   ├── CLAUDE.md
-│   │   ├── build/               # 아이콘, 서명·패키징 설정
+│   │   ├── electron-builder.yml # 설치 파일 설정: 앱 ID, saeaweave 스킴, electronFuses, 서명·업데이트 검증
+│   │   ├── build/               # icon.png·icons/*.png(임시 심볼, 06 §6), entitlements.mac.plist
+│   │   ├── scripts/             # build.mjs(main·preload 묶기, 아이콘), package.mjs, packaging-env.mjs(배포 전 검사)
+│   │   ├── e2e/                 # Playwright Electron: desktop.spec.ts(가짜 웹), real-web.spec.ts(실제 개발 웹)
 │   │   └── src/
-│   │       ├── main/            # 창, 트레이, 알림, 뱃지, 딥링크, 자동 업데이트
-│   │       └── preload/         # window.weaveDesktop 브리지
+│   │       ├── main/            # main.ts + 역할별 파일: config, navigation·contents-guard·permissions·devices(보안),
+│   │       │                    # ipc-guard, window-state, settings, badge, icons, lifecycle(딥링크·업데이트 주기),
+│   │       │                    # menu, updater, i18n. 단위 테스트(*.test.ts)는 소스 옆
+│   │       └── preload/         # preload.ts: window.weaveDesktop 브리지
 │   │
 │   └── server/                  # NestJS — 하나의 코드베이스, 역할 3개 (--role=api|gateway|worker)
 │       ├── CLAUDE.md
@@ -51,10 +56,11 @@ sae-a-weave/
 │       │   ├── app.module.ts    # Nest 루트 모듈 (api 역할)
 │       │   ├── roles/           # api.ts, gateway.ts, worker.ts — 역할별 시작 코드
 │       │   ├── modules/         # 도메인 모듈: auth, users, workspaces, invites, channels, messages, threads,
-│       │   │                    # reactions, files, search, notifications, activity, drafts, health (admin은 ADM 단계)
+│       │   │                    # reactions, files, search, notifications, activity, drafts, sync(RT-03 REST 폴백), health (admin은 ADM 단계)
 │       │   ├── realtime/
 │       │   │   ├── publisher/   # 커밋 후 Redis PUBLISH, events 기록 헬퍼
 │       │   │   ├── gateway/     # WebSocket 서버, 구독 필터, 구멍 보충, heartbeat, 알림 한 곳 전달
+│       │   │   ├── replay/      # 재전송 규칙(범위·권한 필터·resync): gateway와 GET /sync 공통 (04 §7.5)
 │       │   │   └── presence/    # 프레즌스 계산 (04 §8.6)
 │       │   ├── jobs/            # jobs 아웃박스 처리기(PostgreSQL, 레인별 동시 실행), 알림·메일·파일 처리, cron
 │       │   └── common/
@@ -66,7 +72,7 @@ sae-a-weave/
 │       │       ├── infra/       # DB·Redis 연결, 로거, DI 토큰
 │       │       └── rate-limit/
 │       └── test/
-│           ├── integration/     # Testcontainers (PG, Redis, SeaweedFS). 마일스톤별 m1~m3, *-qa, *-security
+│           ├── integration/     # Testcontainers (PG, Redis, SeaweedFS). 마일스톤별 m1~m4, *-qa, *-security
 │           └── realtime/        # 다중 클라이언트, 재연결, 구멍 보충
 │                                # (권한 정책 테스트는 소스 옆 common/permission/policy.test.ts)
 │
@@ -77,6 +83,7 @@ sae-a-weave/
 │   │       ├── events/          # 실시간 이벤트 타입과 페이로드 스키마 (04 §7.3)
 │   │       ├── errors/          # 에러 코드 상수
 │   │       ├── search-query/    # 검색 수식어 파서 (SRCH-02)
+│   │       ├── desktop/         # 데스크톱 브리지 타입(bridge.ts)과 IPC 인자 Zod 스키마(ipc.ts)
 │   │       └── constants/       # 길이 제한, 기본값 (40,000자, 100MB 등)
 │   ├── db/                      # Drizzle 스키마, SQL 마이그레이션, 시드 (05 문서)
 │   │   ├── src/schema/          # 도메인별 테이블
@@ -84,7 +91,7 @@ sae-a-weave/
 │   │   ├── src/cli/             # migrate, seed CLI
 │   │   ├── src/testing/         # Testcontainers 헬퍼
 │   │   └── migrations/          # 0000 확장 → 0001 Drizzle 생성 → 0002 직접 SQL … 0012 (05 §6)
-│   ├── providers/               # Storage/Mail/Push 구현됨. Auth(Entra 연결 때)·Search(04 §8.4)는 아직 빈 폴더 (04 §9)
+│   ├── providers/               # Storage/Mail/Push/Search(postgres) 구현됨. Auth(Entra 연결 때)는 아직 빈 폴더 (04 §9)
 │   ├── editor/                  # Tiptap 확장 + 메시지 렌더러 (렌더러는 여기에만 둔다)
 │   │   └── src/{extensions,renderer}
 │   ├── ui/                      # 디자인 시스템 컴포넌트 (06 문서)
@@ -105,7 +112,7 @@ sae-a-weave/
 ├── tools/
 │   └── docs-pdf/                # 설계서 PDF 빌드 (markdown-it + Mermaid + Playwright, Pretendard)
 └── tests/
-    ├── e2e/                     # Playwright (브라우저 2개 동시). specs/m1~m3-*.spec.ts, specs/perf/(WEAVE_E2E_PERF=1)
+    ├── e2e/                     # Playwright (브라우저 2개 동시). specs/m1~m4-*.spec.ts, specs/perf/(WEAVE_E2E_PERF=1)
     └── load/                    # (예정, 11주차) k6 WebSocket 2,000 연결 — 아직 비어 있음
 ```
 
@@ -119,7 +126,7 @@ sae-a-weave/
 apps/web ─────┬──▶ packages/ui ──▶ packages/config(tokens)
               ├──▶ packages/editor ──┐
               └──▶ packages/shared ◀─┤
-apps/desktop ────▶ packages/shared   │   (브리지 타입만)
+apps/desktop ────▶ packages/shared   │   (브리지 타입·IPC 스키마만)
 apps/server ──┬──▶ packages/shared ◀─┘
               ├──▶ packages/db
               ├──▶ packages/providers ──▶ packages/shared

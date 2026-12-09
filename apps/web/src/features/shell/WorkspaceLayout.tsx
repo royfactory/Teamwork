@@ -16,6 +16,10 @@ import { Rail } from './Rail';
 import { SearchBar, type SearchBarHandle } from '../search/SearchBar';
 import { useNotificationsBoot } from '../notifications/useNotificationsBoot';
 import { preventWindowFileDrop } from '../../lib/windowFileDrop';
+import { useRestoreFocus } from '../../lib/restoreFocus';
+import { isDesktop } from '../../platform/desktopBridge';
+import { DesktopIntegration } from './DesktopIntegration';
+import { DesktopLinkOffer } from './DesktopLinkOffer';
 import { useBootstrap, useMyWorkspaces, useResync, useSummaryRefresh } from './useWorkspaceData';
 
 // 대화상자는 열 때 불러온다 (초기 번들 줄이기)
@@ -58,9 +62,10 @@ type DialogName =
   | 'status'
   | 'dnd'
   | 'notifySettings'
+  | 'desktopSettings'
   | null;
 
-const IS_DESKTOP = typeof window !== 'undefined' && !!window.weaveDesktop;
+const IS_DESKTOP = isDesktop();
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 /** aria-keyshortcuts 형식 */
 const SEARCH_SHORTCUT = `${IS_MAC ? 'Meta' : 'Control'}+${IS_DESKTOP ? '' : 'Shift+'}F`;
@@ -79,6 +84,8 @@ export function WorkspaceLayout() {
   const resync = useResync();
   const refreshSummary = useSummaryRefresh();
   const [dialog, setDialog] = useState<DialogName>(null);
+  // 대화상자를 닫으면 열기 전 포커스(보통 작성기, 또는 연 버튼)로 돌아간다
+  useRestoreFocus(dialog !== null);
   const [status, setStatus] = useState<string | null>(null);
   // PRES-01 활동 상태·보고 있는 대화방 보고
   useFocusReporter(wid, cid);
@@ -223,6 +230,16 @@ export function WorkspaceLayout() {
           </Banner>
         )}
       </div>
+      {/* DESK-04 업데이트 배너, DESK-02·03·05·06 셸 연동 (데스크톱 앱에서만) */}
+      {IS_DESKTOP && (
+        <DesktopIntegration
+          workspaces={workspaces.data}
+          onFocusSearch={() => searchRef.current?.focus()}
+          onOpenPreferences={() => setDialog('desktopSettings')}
+        />
+      )}
+      {/* DESK-05 웹에서 메시지 링크로 들어왔으면 데스크톱 앱에서 열기를 제안 */}
+      {!IS_DESKTOP && <DesktopLinkOffer wid={wid} workspaceSlug={ws.workspace.slug} />}
       <p role="status" className="sr-only">
         {status}
       </p>
@@ -271,6 +288,15 @@ export function WorkspaceLayout() {
             wid={wid}
             workspaceName={ws.workspace.name}
             initialTab="notifications"
+          />
+        )}
+        {/* DESK-06 메뉴 "환경설정" → 데스크톱 앱 탭 */}
+        {dialog === 'desktopSettings' && (
+          <SettingsDialog
+            {...dialogProps('desktopSettings')}
+            wid={wid}
+            workspaceName={ws.workspace.name}
+            initialTab="desktop"
           />
         )}
         {dialog === 'settings' && (

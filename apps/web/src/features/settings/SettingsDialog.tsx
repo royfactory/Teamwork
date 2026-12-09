@@ -14,6 +14,8 @@ import {
 import { Monitor, Globe } from 'lucide-react';
 import { lazy, Suspense, useMemo, useState, type FormEvent } from 'react';
 import { AvatarEditor } from './AvatarEditor';
+import { DesktopSettingsPanel } from './DesktopSettingsPanel';
+import { isDesktop } from '../../platform/desktopBridge';
 
 const NotificationSettings = lazy(() =>
   import('../notifications/NotificationSettings').then((m) => ({
@@ -28,7 +30,7 @@ import { qk } from '../shell/useWorkspaceData';
 
 type Notice = { ok: boolean; text: string } | null;
 
-export type SettingsTab = 'profile' | 'notifications' | 'security';
+export type SettingsTab = 'profile' | 'notifications' | 'desktop' | 'security';
 
 /** 설정: 프로필(AUTH-06), 알림(NOTI-03~05, 이 워크스페이스), 보안 > 로그인된 기기(AUTH-05) */
 export function SettingsDialog({
@@ -58,6 +60,7 @@ export function SettingsDialog({
           <TabsList label={t('settings.tabs')}>
             <TabsTrigger value="profile">{t('settings.profile')}</TabsTrigger>
             <TabsTrigger value="notifications">{t('settings.notifications')}</TabsTrigger>
+            {isDesktop() && <TabsTrigger value="desktop">{t('desktop.settingsTab')}</TabsTrigger>}
             <TabsTrigger value="security">{t('settings.security')}</TabsTrigger>
           </TabsList>
           <TabsContent value="profile">
@@ -68,6 +71,11 @@ export function SettingsDialog({
               <NotificationSettings wid={wid} workspaceName={workspaceName} />
             </Suspense>
           </TabsContent>
+          {isDesktop() && (
+            <TabsContent value="desktop">
+              <DesktopSettingsPanel />
+            </TabsContent>
+          )}
           <TabsContent value="security">
             <Sessions timeZone={me.timezone} />
           </TabsContent>

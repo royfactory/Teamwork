@@ -50,6 +50,8 @@ export const WRITE_LIMITS = {
   avatar: [10, 3600],
   /** SRCH-01 검색 */
   search: [60, 60],
+  /** RT-03 GET /sync (WebSocket을 쓸 수 없을 때의 폴백 폴링) */
+  sync: [120, 60],
   /** NOTI-04 Web Push 구독 */
   'push-subscribe': [20, 3600],
   /** NOTI-06 수신 거부 (토큰 추측 방지, IP 기준) */

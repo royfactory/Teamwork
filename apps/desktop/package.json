@@ -1,7 +1,32 @@
 {
   "name": "@weave/desktop",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Electron 셸 (DESK-01~06). Electron 의존성은 M4(9주차)에 추가한다."
+  "description": "세아위브 데스크톱 셸 (DESK-01~06). 호스팅된 웹 앱을 로드한다",
+  "main": "dist/main.cjs",
+  "author": "Sae-A Trading Co., Ltd.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "pnpm run build && electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:electron": "pnpm run build && playwright test -c e2e/playwright.config.ts",
+    "icons": "node scripts/build.mjs --icons",
+    "package": "node scripts/package.mjs",
+    "package:dir": "node scripts/package.mjs --dir"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.20.7",
+    "@weave/config": "workspace:*",
+    "@weave/shared": "workspace:*",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.1",
+    "electron-updater": "6.8.12",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
+  }
 }

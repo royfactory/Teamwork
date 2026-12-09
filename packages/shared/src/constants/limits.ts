@@ -48,6 +48,11 @@ export const LIMITS = {
   /** NOTI-04 알림 본문 미리보기 */ notificationPreviewMaxLength: 100,
   /** NOTI-03 키워드 하나의 길이 */ notifyKeywordMaxLength: 50,
   /** NOTI-04 사용자당 Web Push 구독 수 (기기·브라우저마다 하나) */ pushSubscriptionsPerUser: 20,
+  /**
+   * RT-03 GET /sync 응답 한 번의 이벤트 크기 합계 상한(바이트, 이벤트 JSON 기준). 넘기 전에 멈추고 hasMore.
+   * 이벤트 하나가 이보다 커도 응답마다 최소 한 건은 보낸다 (04 §7.5)
+   */
+  syncResponseMaxBytes: 1_000_000,
 } as const;
 
 export const TIMINGS = {
@@ -66,8 +71,11 @@ export const TIMINGS = {
   /** FILE-01 Presigned 업로드 URL 유효 기간 (04 §8.3) */ uploadUrlTtlMs: 15 * 60_000,
   /** FILE-03 다운로드 서명 URL 유효 기간 */ downloadUrlTtlMs: 5 * 60_000,
   /** FILE-02 썸네일 서명 URL 유효 기간 (브라우저 캐시를 위해 재사용) */ thumbUrlTtlMs: 60 * 60_000,
-  /** AUTH-06 아바타 서명 URL 유효 기간 (bootstrap·user.updated로 새로 받는다) */ avatarUrlTtlMs:
-    24 * 60 * 60_000,
+  /**
+   * AUTH-06 아바타 URL 만료 단위 (04 §8.3). 만료 = 발급 시각을 이 단위로 내림 + 2단위:
+   * 같은 날에는 같은 URL(캐시 유지), 받은 뒤 24~48시간 유효. bootstrap·user.updated로 새로 받는다
+   */
+  avatarUrlBucketMs: 24 * 60 * 60_000,
   /** FILE-01 메시지에 붙지 않은 업로드를 정리하기까지 */ unattachedFileTtlMs: 24 * 60 * 60_000,
   /** FILE-05 삭제한 파일을 스토리지에서 지우기까지 유예 */ deletedFileGraceMs: 24 * 60 * 60_000,
   /** SRCH-06 작성·편집·삭제가 검색에 반영되기까지 (목표) */ searchIndexDelayMs: 5_000,

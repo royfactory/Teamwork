@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./desktop/ipc": {
+      "types": "./dist/desktop/ipc.d.ts",
+      "default": "./dist/desktop/ipc.js"
     }
   },
   "files": [

@@ -96,6 +96,8 @@ const Env = z.object({
   WEAVE_S3_BUCKET: z.string().min(3).default('weave-dev'),
   WEAVE_S3_ACCESS_KEY: z.string().min(1).default(DEV_S3.accessKey),
   WEAVE_S3_SECRET_KEY: z.string().min(1).default(DEV_S3.secretKey),
+  /** SearchProvider (SRCH, 04 §8.4): MVP는 PostgreSQL + pg_bigm. 규모가 커지면 meilisearch를 추가한다 */
+  WEAVE_SEARCH_DRIVER: z.enum(['postgres']).default('postgres'),
   /** PushProvider (NOTI-04): 개발 webpush(로컬 VAPID 키), 테스트 memory */
   WEAVE_PUSH_DRIVER: z.enum(['webpush', 'memory']).default('webpush'),
   WEAVE_PUSH_VAPID_PUBLIC_KEY: z.string().min(40).default(DEV_VAPID.publicKey),

@@ -9,3 +9,5 @@ tests/e2e/test-results/
 tests/e2e/playwright-report/
 apps/web/dist-proxied/
 tools/docs-pdf/.out/
+apps/desktop/release/
+apps/desktop/test-results/

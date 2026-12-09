@@ -17,6 +17,8 @@ export * from './schemas/quick-switch.js';
 export * from './schemas/files.js';
 export * from './schemas/search.js';
 export * from './schemas/notifications.js';
+export * from './schemas/sync.js';
 export * from './search-query/index.js';
 export * from './events/index.js';
 export * from './channel/name.js';
+export * from './desktop/bridge.js';

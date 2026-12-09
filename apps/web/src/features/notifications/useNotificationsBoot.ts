@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { BASE_PATH } from '../../lib/basePath';
+import { isDesktop } from '../../platform/desktopBridge';
 import { realtime } from '../../realtime/socket';
 import {
   notificationsSupported,
@@ -11,8 +12,12 @@ import {
 
 // Web Push 코드는 권한이 있을 때만 불러온다 (초기 청크를 줄이기)
 const enablePush = () => import('./push').then((m) => m.enablePush());
+// 데스크톱 앱은 셸이 OS 알림을 띄운다 → Web Push를 구독하지 않는다 (NOTI-04, DESK-02)
 const pushSupported = () =>
-  typeof window !== 'undefined' && window.isSecureContext && 'serviceWorker' in navigator;
+  !isDesktop() &&
+  typeof window !== 'undefined' &&
+  window.isSecureContext &&
+  'serviceWorker' in navigator;
 
 /** 서비스 워커가 보낸 전체 URL → 앱 안 경로 (기준 경로를 뗀다). 다른 출처면 null */
 export function swTargetPath(
@@ -48,7 +53,7 @@ export function useNotificationsBoot() {
       if (p !== useNotifyPermission.getState().permission) {
         useNotifyPermission.setState({ permission: p });
         realtime.resendFocus();
-        if (p === 'granted') void enablePush();
+        if (p === 'granted' && pushSupported()) void enablePush();
       }
     };
     document.addEventListener('visibilitychange', check);

@@ -219,6 +219,8 @@ test('MSG-02 Markdown 입력 규칙(굵게·기울임·취소선·코드·코드
 test('MSG-02 서식 툴바(굵게·기울임·취소선·링크·리스트·코드·코드블록)와 단축키(Ctrl/Cmd+B/I/Shift+X)', async ({
   browser,
 }) => {
+  // 서식 7가지와 단축키 3개를 두 사람 화면에서 차례로 확인하는 긴 시나리오라 기본 30초를 넘길 수 있다
+  test.slow();
   const { alice, bob } = await pair(browser, 'qa-toolbar');
   const bar = alice.getByRole('toolbar', { name: '서식' });
   const btn = (name: string) => bar.getByRole('button', { name });

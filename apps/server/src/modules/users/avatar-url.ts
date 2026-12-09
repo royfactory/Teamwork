@@ -1,11 +1,14 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { AVATAR_SIZES } from '@weave/shared';
+import { AVATAR_SIZES, TIMINGS } from '@weave/shared';
 
 // AUTH-06 아바타 URL. `<img>`는 Bearer 헤더를 보낼 수 없으므로, 버전·만료가 들어간 경로에 HMAC 서명을 붙인 URL을 준다.
 // 만료는 하루 단위로 내림한 날 + 2일: 같은 날에는 같은 URL(브라우저 캐시 유지), 받은 뒤 최소 24시간·최대 48시간 유효.
 // 서명은 같은 워크스페이스 멤버에게만 주는 값이고, 버전이 바뀌거나(새 아바타) 만료되면 예전 URL로는 볼 수 없다
 
-const DAY_SEC = 24 * 3600;
+/** 만료 단위(하루, TIMINGS.avatarUrlBucketMs)와 내림한 시각에 더하는 단위 수 → 최대 유효 기간 2단위 */
+const BUCKET_SEC = TIMINGS.avatarUrlBucketMs / 1000;
+const EXPIRY_BUCKETS = 2;
+const MAX_TTL_SEC = EXPIRY_BUCKETS * BUCKET_SEC;
 let cfg: { baseUrl: string; key: Buffer } | null = null;
 
 /** 역할 시작 시 한 번 (api, worker). JWT 키에서 용도를 나눠 키를 만든다 */
@@ -18,7 +21,7 @@ export function configureAvatarUrls(baseUrl: string, jwtSecret: string) {
 
 /** 이 시각에 발급하는 URL의 만료 (epoch 초) */
 export const avatarUrlExpiry = (nowMs = Date.now()) =>
-  (Math.floor(nowMs / 1000 / DAY_SEC) + 2) * DAY_SEC;
+  (Math.floor(nowMs / 1000 / BUCKET_SEC) + EXPIRY_BUCKETS) * BUCKET_SEC;
 
 export const avatarSig = (uid: string, version: number, size: number, exp: number) =>
   createHmac('sha256', cfg!.key)
@@ -37,7 +40,7 @@ export function verifyAvatarSig(
   if (!cfg || !Number.isInteger(exp)) return false;
   const now = nowMs / 1000;
   // 지났거나, 우리가 발급할 수 없는 먼 미래(위조)면 거절
-  if (exp <= now || exp - now > 2 * DAY_SEC + 60) return false;
+  if (exp <= now || exp - now > MAX_TTL_SEC + 60) return false;
   const want = Buffer.from(avatarSig(uid, version, size, exp));
   const got = Buffer.from(sig);
   return want.length === got.length && timingSafeEqual(want, got);

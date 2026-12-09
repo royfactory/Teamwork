@@ -4,18 +4,25 @@ import { t } from '../../i18n';
 import { appPath } from '../../lib/basePath';
 import { notificationContent, shouldShowNotification } from '../../lib/notify';
 import { viewing } from '../../lib/viewing';
+import {
+  isDesktop,
+  showDesktopNotification,
+  useDesktopPermission,
+} from '../../platform/desktopBridge';
 
 // NOTI-04 OS 알림. 서버가 사용자의 연결 중 한 곳(데스크톱 > 웹, 권한 granted)에만 ephemeral notification을 보낸다.
 // 연결이 하나도 없으면 Web Push(서비스 워커, push.ts)로 온다
 
 export type Permission = 'granted' | 'denied' | 'default';
 
-export const clientType = (): 'web' | 'desktop' =>
-  typeof window !== 'undefined' && window.weaveDesktop ? 'desktop' : 'web';
+export const clientType = (): 'web' | 'desktop' => (isDesktop() ? 'desktop' : 'web');
 
-export const notificationsSupported = () => typeof Notification !== 'undefined';
+/** 브라우저 Notification API (데스크톱 앱은 셸이 웹 권한을 거부하므로 쓰지 않는다) */
+export const notificationsSupported = () => !isDesktop() && typeof Notification !== 'undefined';
 
+/** focus 프레임에 싣는 권한. 데스크톱은 OS 권한(셸 getInfo), 웹은 브라우저 권한 (NOTI-04) */
 export function notifyPermission(): Permission {
+  if (isDesktop()) return useDesktopPermission.getState().permission;
   return notificationsSupported() ? (Notification.permission as Permission) : 'denied';
 }
 
@@ -30,6 +37,15 @@ export function setNotificationNavigator(fn: ((path: string) => void) | null) {
   navigateTo = fn;
 }
 
+/** 알림을 눌렀을 때 그 메시지로 이동한다 (웹 알림 onclick, DESK-02 셸 알림 클릭) */
+export function openNotificationTarget(
+  p: Pick<NotificationPayload, 'wid' | 'channelId' | 'messageId' | 'threadRootId'>,
+) {
+  const path = notificationPath(p);
+  if (navigateTo) navigateTo(path);
+  else location.assign(appPath(path));
+}
+
 /** 알림이 가리키는 앱 안 경로 (스레드 답글이면 스레드를 연다) */
 export function notificationPath(
   p: Pick<NotificationPayload, 'wid' | 'channelId' | 'messageId' | 'threadRootId'>,
@@ -40,7 +56,12 @@ export function notificationPath(
 }
 
 export function showNotification(p: NotificationPayload) {
-  const permission = notificationsSupported() ? Notification.permission : 'unsupported';
+  const desktop = isDesktop();
+  const permission = desktop
+    ? notifyPermission()
+    : notificationsSupported()
+      ? Notification.permission
+      : 'unsupported';
   if (
     !shouldShowNotification({
       permission,
@@ -51,6 +72,20 @@ export function showNotification(p: NotificationPayload) {
   )
     return;
   const c = notificationContent(p, t('notify.hiddenBody'));
+  // DESK-02 데스크톱: OS 알림은 셸이 띄우고, 누르면 onNotificationClick으로 돌아온다
+  if (desktop) {
+    showDesktopNotification({
+      ...c,
+      kind: p.kind,
+      target: {
+        wid: p.wid,
+        channelId: p.channelId,
+        messageId: p.messageId,
+        threadRootId: p.threadRootId,
+      },
+    });
+    return;
+  }
   try {
     const n = new Notification(c.title, {
       body: c.body,
@@ -59,9 +94,7 @@ export function showNotification(p: NotificationPayload) {
     });
     n.onclick = () => {
       window.focus();
-      const path = notificationPath(p);
-      if (navigateTo) navigateTo(path);
-      else location.assign(appPath(path));
+      openNotificationTarget(p);
       n.close();
     };
   } catch {

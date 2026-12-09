@@ -1,0 +1,73 @@
+# 세아위브 데스크톱 설치 파일 (DESK-01, DESK-04). `pnpm --filter @weave/desktop package`
+# main·preload는 scripts/build.mjs가 의존성까지 한 파일로 묶으므로 node_modules는 넣지 않는다.
+# 배포 빌드는 WEAVE_WEB_ORIGIN·WEAVE_DESKTOP_UPDATE_FEED(https)가 있어야 한다(scripts/packaging-env.mjs).
+# 서명 키는 아직 없다: CSC_LINK/CSC_KEY_PASSWORD(Windows·macOS 인증서), APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/APPLE_TEAM_ID(공증)를
+# CI 비밀 저장소에서 주입한다. 키가 없으면 서명하지 않은 빌드가 나오고, 그 빌드는 자동 업데이트를 받지 못한다(DESK-04)
+appId: com.sae-a.weave
+productName: 세아위브
+executableName: sae-a-weave
+copyright: Copyright © Sae-A Trading Co., Ltd.
+artifactName: Sae-A-Weave-${version}-${os}-${arch}.${ext}
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+  - '!dist/**/*.map'
+  - '!node_modules/**'
+asar: true
+# Electron 퓨즈 (보안 검토 2026-12-09): Node로 실행·NODE_OPTIONS·--inspect 막기, asar 무결성 검사, asar 밖 코드 로드 금지
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+protocols:
+  - name: Sae-A Weave
+    schemes: [saeaweave]
+
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip # Squirrel.Mac 자동 업데이트는 zip을 받는다
+      arch: [arm64, x64]
+  category: public.app-category.business
+  minimumSystemVersion: '12.0'
+  icon: build/icon.png
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: false # 공증 계정을 받으면 true (APPLE_* 환경변수)
+  extendInfo:
+    LSMinimumSystemVersion: '12.0'
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.png
+  # 자동 업데이트가 내려받은 설치 파일의 Authenticode 서명자를 이 이름과 비교한다(다르면 적용하지 않는다).
+  # 실제 인증서의 CN과 같아야 한다 — 인증서를 받으면 확인한다(가정)
+  signtoolOptions:
+    publisherName: ['Sae-A Trading Co., Ltd.']
+    signingHashAlgorithms: [sha256]
+  verifyUpdateCodeSignature: true
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: 세아위브
+
+# Linux 설치 파일은 배포하지 않는다(DESK-01 대상은 Windows·macOS). AppImage 자동 업데이트는 서명을 확인하지 않으므로
+# 배포 대상에서 뺐다. scripts/package.mjs는 --dir 없이 --linux를 주면 실패하고, 셸도 Linux에서는 업데이트를 확인하지 않는다
+
+# DESK-04 업데이트 피드 (generic 정적 서버). 주소는 가정이다: 운영은 사내 배포 서버, 개발은 로컬 정적 서버
+publish:
+  provider: generic
+  url: ${env.WEAVE_DESKTOP_UPDATE_FEED}

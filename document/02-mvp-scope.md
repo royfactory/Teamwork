@@ -1,7 +1,7 @@
 # MVP 범위 확정
 
 > 기준 문서: [01-slack-benchmark.md](./01-slack-benchmark.md)
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 · 상태: **확정 (v1.1)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M4: Linux 배포 제외 명시) · 상태: **확정 (v1.3)**
 
 ---
 
@@ -139,7 +139,7 @@
 | 재연결 | 네트워크가 끊겼다 돌아오면 유실 없이 자동 복구 (델타 동기화) |
 | 메시지 보관 | 무제한 (보관 정책은 Phase 2) |
 | 브라우저 | Chrome, Edge, Safari, Firefox 최신 2개 버전 |
-| 데스크톱 OS | Windows 10+, macOS 12+ |
+| 데스크톱 OS | Windows 10+, macOS 12+. Linux 설치 파일은 배포하지 않는다(AppImage 자동 업데이트가 서명을 확인하지 않음, 04 §3.2) |
 | 접근성 | 키보드만으로 주요 동작 가능, 명도 대비 WCAG AA |
 | 다국어 | 한국어 기본, 영어 지원 가능한 i18n 구조 |
 
@@ -154,7 +154,7 @@
 | 파일 스토리지 | `StorageProvider` | SeaweedFS S3 (Docker) | AWS S3 / 사내 스토리지 |
 | 이메일 발송 | `MailProvider` | Mailpit (로컬 SMTP 수신) | SES / 사내 SMTP |
 | SSO | `AuthProvider` | Mock OAuth 서버 | Microsoft Entra ID |
-| 검색 엔진 | `SearchProvider` (아직 분리 전, 04 §8.4) | PostgreSQL + `pg_bigm` | Meilisearch / OpenSearch (규모에 따라) |
+| 검색 엔진 | `SearchProvider` (04 §8.4, `WEAVE_SEARCH_DRIVER`) | PostgreSQL + `pg_bigm` | Meilisearch / OpenSearch (규모에 따라) |
 | 푸시 알림 | `PushProvider` | Web Push (로컬 VAPID 키) | 운영 VAPID / FCM |
 | 데스크톱 자동 업데이트 | 업데이트 피드 URL | 로컬 정적 서버 | 사내 배포 서버 / GitHub Releases |
 | 실시간 Pub/Sub | `PubSub` | Redis (Docker) | 운영 Redis 클러스터 |

@@ -9,6 +9,7 @@ import {
   type UserPreferencesDto,
   type Weekday,
 } from '@weave/shared';
+import { isDesktop, useDesktopPermission } from '../../platform/desktopBridge';
 import { Button, Checkbox, Select, Spinner, Switch } from '@weave/ui';
 import { X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
@@ -158,8 +159,32 @@ export function NotificationSettings({
   );
 }
 
+/** NOTI-04 DESK-02 데스크톱 앱: OS 알림 권한 (셸 getInfo). 거부면 시스템 설정 안내 */
+function DesktopPermission() {
+  const { permission, known } = useDesktopPermission();
+  return (
+    <section
+      aria-labelledby="noti-os"
+      className="flex flex-col gap-2 rounded-lg border border-line p-3"
+    >
+      <h3 id="noti-os" className="text-sm font-bold text-fg">
+        {t('desktop.osPermission')}
+      </h3>
+      <p className="text-sm text-fg-muted">
+        {!known
+          ? t('common.loading')
+          : permission === 'granted'
+            ? t('desktop.osPermissionGranted')
+            : t('desktop.osPermissionDenied')}
+      </p>
+    </section>
+  );
+}
+
 function BrowserPermission() {
   const permission = useNotifyPermission((s) => s.permission);
+  // 데스크톱 앱은 OS가 알림 권한을 관리한다 (브라우저 권한 안내가 맞지 않는다)
+  if (isDesktop()) return <DesktopPermission />;
   if (!notificationsSupported())
     return <p className="text-sm text-fg-muted">{t('notifySettings.unsupported')}</p>;
   return (

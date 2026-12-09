@@ -2,4 +2,5 @@
 export * from './mail/index.js';
 export * from './storage/index.js';
 export * from './push/index.js';
+export * from './search/index.js';
 export { generateVapidKeys } from './push/webpush.js';

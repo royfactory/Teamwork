@@ -7,3 +7,5 @@ export const VERSION = Symbol('VERSION');
 export const STORAGE = Symbol('STORAGE');
 /** @weave/providers PushProvider (NOTI-04, 구독 endpoint 검증) */
 export const PUSH = Symbol('PUSH');
+/** @weave/providers SearchProvider (SRCH-01, 04 §8.4) */
+export const SEARCH = Symbol('SEARCH');

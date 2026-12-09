@@ -11,3 +11,9 @@ coverage/
 /test-results/
 /playwright-report/
 apps/web/dist-proxied/
+
+# 데스크톱 (apps/desktop): 생성 아이콘(임시 심볼, scripts/build.mjs --icons), 설치 파일
+apps/desktop/build/icon.png
+apps/desktop/build/icons/
+apps/desktop/release/
+apps/desktop/test-results/

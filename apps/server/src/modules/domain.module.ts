@@ -11,6 +11,7 @@ import {
 } from './notifications/notifications.controller.js';
 import { SearchController } from './search/search.controller.js';
 import { SearchService } from './search/search.service.js';
+import { SyncController, SyncService } from './sync/sync.js';
 import { AvatarController } from './users/avatar.controller.js';
 import {
   InviteAcceptController,
@@ -43,6 +44,7 @@ import { WorkspacesController } from './workspaces/workspaces.controller.js';
     WorkspaceNotificationsController,
     MeNotificationsController,
     AvatarController,
+    SyncController,
   ],
   providers: [
     ChannelsService,
@@ -54,6 +56,7 @@ import { WorkspacesController } from './workspaces/workspaces.controller.js';
     InvitesService,
     FilesService,
     SearchService,
+    SyncService,
   ],
 })
 export class DomainModule {}

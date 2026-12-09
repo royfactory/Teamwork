@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { api, setSession } from '../../api/client';
 import { errorText, t } from '../../i18n';
 import { browserTimeZone } from '../../lib/format';
+import { isDesktop } from '../../platform/desktopBridge';
 
 const DEV_ACCOUNTS = ['alice', 'bob', 'carol', 'dan'] as const;
 const DEV_PASSWORD = 'weave-dev-1234';
@@ -27,7 +28,7 @@ export function LoginPage() {
         await api('POST', '/auth/login', {
           email,
           password,
-          clientType: window.weaveDesktop ? 'desktop' : 'web',
+          clientType: isDesktop() ? 'desktop' : 'web',
           // AUTH-06 시간대 기본값은 브라우저 시간대. 사용자가 직접 바꾼 적이 없으면 서버가 이 값으로 맞춘다
           ...(browserTimeZone() ? { timezone: browserTimeZone() } : {}),
         } satisfies LoginBody),

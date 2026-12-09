@@ -106,9 +106,14 @@ export const SearchBar = forwardRef<SearchBarHandle, { wid: string; shortcut: st
       setOpen(false);
       input.current?.blur();
       void navigate(`/w/${wid}/search?q=${encodeURIComponent(query)}`);
-      // SRCH-05 서버는 검색할 때 남긴다. 화면에는 바로 맨 앞에 넣고(10개 유지), 검색 응답이 오면 다시 받는다
-      qc.setQueryData<RecentSearchesResponse>(['search-recent', wid], (d) =>
-        d ? { queries: pushRecent(d.queries, query) } : d,
+      // SRCH-05 서버는 검색할 때 남긴다. 화면에는 바로 맨 앞에 넣고(10개 유지), 검색 응답이 오면 다시 받는다.
+      // 아직 받은 목록이 없어도 새 목록으로 시작한다. 진행 중인 요청(이 검색 전의 목록)은 먼저 취소한다:
+      // 그 응답이 나중에 도착하면 방금 넣은 검색어를 덮어쓰고 "새로 받음"으로 남는다
+      const key = ['search-recent', wid];
+      void qc.cancelQueries({ queryKey: key }).then(() =>
+        qc.setQueryData<RecentSearchesResponse>(key, (d) => ({
+          queries: pushRecent(d?.queries ?? [], query),
+        })),
       );
     };
     const pick = (i: number) => {

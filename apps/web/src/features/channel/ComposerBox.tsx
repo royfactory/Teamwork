@@ -27,6 +27,7 @@ import {
 import { api } from '../../api/client';
 import { errorText } from '../../i18n';
 import { emojiChar } from '../../lib/emoji';
+import { focusInOtherField } from '../../lib/focusGuard';
 import { displayName } from '../../lib/names';
 import { draftKey, useWorkspaces } from '../../stores/workspace';
 import { uploadSummary, useUploads } from '../../stores/uploads';
@@ -119,8 +120,13 @@ export function ComposerBox({
     (e: Editor | null) => {
       setEditor(e);
       editorRef?.(e);
+      // 작성기는 늦게 불러온다(lazy). 그사이 사용자가 다른 입력란(검색창 등)으로 갔으면 포커스를 빼앗지 않는다
+      if (e && autoFocus)
+        setTimeout(() => {
+          if (!e.isDestroyed && !focusInOtherField()) e.commands.focus('end');
+        }, 0);
     },
-    [editorRef],
+    [editorRef, autoFocus],
   );
   const deliver = (doc: Doc) => {
     const files = uploadSummary(useUploads.getState().byKey[uploadKey]).files;
@@ -229,7 +235,7 @@ export function ComposerBox({
       <Composer
         ariaLabel={ariaLabel}
         placeholder={placeholder}
-        autoFocus={autoFocus}
+        autoFocus={false}
         editorRef={onEditor}
         initialContent={draft.initial}
         emojiChar={emojiChar}

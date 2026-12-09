@@ -1,8 +1,10 @@
 import {
   TIMINGS,
+  formatSyncCursors,
   type WeaveEvent as WeaveEvent,
   type ClientFrame,
   type ServerFrame,
+  type SyncResponse,
 } from '@weave/shared';
 import { create } from 'zustand';
 import { api, setSession } from '../api/client';
@@ -34,6 +36,12 @@ export const useSocketStatus = create<{ status: SocketStatus; everOpened: boolea
 const SUBSCRIBE_DEBOUNCE_MS = 300;
 /** 게이트웨이 subscribe 한도 창(10초)의 절반쯤 기다렸다 다시 보낸다 */
 const SUBSCRIBE_RETRY_MS = 5_000;
+/** RT-03 WebSocket 연결이 이만큼 이어서 실패하면 GET /sync로 따라잡기 시작한다 */
+export const SYNC_FALLBACK_AFTER_FAILURES = 3;
+/** RT-03 /sync 폴백 간격 (서버 한도 분당 120번보다 훨씬 적게) */
+export const SYNC_POLL_MS = 15_000;
+/** 한 번에 hasMore를 따라 이어 받는 최대 페이지 수 (나머지는 다음 차례에) */
+const SYNC_MAX_PAGES = 10;
 
 type Handlers = {
   onResync: (wid: string) => void;
@@ -57,6 +65,10 @@ class RealtimeSocket {
   private gen = 0;
   /** 재연결 뒤 다시 보낼 마지막 focus (PRES-01) */
   private lastFocus: Extract<ClientFrame, { t: 'focus' }> | null = null;
+  /** RT-03 /sync 폴백 타이머. WebSocket이 다시 열리면(ready) 멈춘다 */
+  private syncTimer: ReturnType<typeof setTimeout> | undefined;
+  private syncing = false;
+  private syncActive = false;
 
   start(handlers: Handlers) {
     this.handlers = handlers;
@@ -70,6 +82,7 @@ class RealtimeSocket {
     this.gen += 1;
     clearTimeout(this.timer);
     clearTimeout(this.subTimer);
+    this.stopSync();
     this.ws?.close(1000);
     this.ws = null;
     useSocketStatus.setState({ status: 'idle' });
@@ -157,7 +170,8 @@ class RealtimeSocket {
     const ws = new WebSocket(wsUrl(`ticket=${encodeURIComponent(ticket)}`));
     this.ws = ws;
     ws.onopen = () => {
-      this.attempt = 0;
+      // 연속 실패 수(attempt)는 ready를 받았을 때만 0으로 돌린다. 열리자마자 끊기는 경우도 실패로 쳐야
+      // 백오프가 늘고 /sync 폴백이 시작된다 (RT-03·RT-04, 티켓 요청이 몰려 429가 나던 문제)
       this.subRetried = false;
       clearTimeout(this.subTimer); // 연결 직후 subscribe에 함께 실린다
       ws.send(JSON.stringify({ t: 'subscribe', cursors: cursors() }));
@@ -170,6 +184,7 @@ class RealtimeSocket {
         // 다른 창·기기 때문에 끊겼다. 자동으로 다시 붙으면 탭끼리 서로 끊는 루프가 되므로 사용자가 고를 때까지 기다린다
         this.stopped = true;
         clearTimeout(this.timer);
+        this.stopSync();
         useSocketStatus.setState({ status: 'displaced' });
         return;
       }
@@ -238,7 +253,9 @@ class RealtimeSocket {
           if (store.byWs[wid]) store.setCursor(wid, seq);
           else useRail.getState().setCursor(wid, seq);
         }
+        this.attempt = 0;
         this.subRetried = false;
+        this.stopSync(); // RT-03 이제 WebSocket으로 받는다
         // 연결이 바뀌면 서버의 구독·포커스 상태도 새로 시작한다 → 다시 알린다
         this.sendWatch(watchedUsers());
         if (this.lastFocus) this.send(this.lastFocus);
@@ -258,12 +275,73 @@ class RealtimeSocket {
         }
         break;
       case 'resync_required':
-        if (store.byWs[f.wid]) this.handlers?.onResync(f.wid);
-        else {
-          useRail.getState().dropCursor(f.wid);
-          this.handlers?.onSummaryStale?.();
-        }
+        this.resyncRequired(f.wid);
         break;
+    }
+  }
+
+  private resyncRequired(wid: string) {
+    if (useWorkspaces.getState().byWs[wid]) this.handlers?.onResync(wid);
+    else {
+      useRail.getState().dropCursor(wid);
+      this.handlers?.onSummaryStale?.();
+    }
+  }
+
+  /** 지금 /sync 폴백으로 따라잡는 중인가 (테스트·화면용) */
+  get syncFallbackActive() {
+    return this.syncActive;
+  }
+
+  private startSync() {
+    if (this.syncActive || this.stopped) return;
+    this.syncActive = true;
+    void this.syncOnce();
+  }
+
+  private stopSync() {
+    this.syncActive = false;
+    clearTimeout(this.syncTimer);
+  }
+
+  /**
+   * RT-03 WebSocket을 쓸 수 없을 때 GET /sync로 커서 이후 이벤트를 받는다.
+   * hasMore면 받은 cursor로 곧바로 이어 받고, 이벤트는 WS `event` 프레임과 같은 처리기로 반영한다(멱등: seq ≤ 커서는 버린다)
+   */
+  async syncOnce() {
+    if (this.syncing || !this.syncActive) return;
+    this.syncing = true;
+    try {
+      for (let page = 0; page < SYNC_MAX_PAGES && this.syncActive; page++) {
+        const q = formatSyncCursors(cursors());
+        const r = await api<SyncResponse>(
+          'GET',
+          q ? `/sync?cursors=${encodeURIComponent(q)}` : '/sync',
+        );
+        if (!this.syncActive) break; // 그사이 WebSocket이 열렸다 → 거기서 받는다
+        let more = false;
+        for (const w of r.workspaces) {
+          if (w.resyncRequired) {
+            this.resyncRequired(w.wid);
+            continue;
+          }
+          for (const ev of w.events) this.onFrame(ev as unknown as ServerFrame);
+          // 걸러진 이벤트도 지나간다 → 커서를 응답 위치로
+          if (useWorkspaces.getState().byWs[w.wid])
+            useWorkspaces.getState().setCursor(w.wid, w.cursor);
+          else useRail.getState().setCursor(w.wid, w.cursor);
+          if (w.hasMore) more = true;
+        }
+        if (!more) break;
+      }
+    } catch {
+      // 네트워크·서버 오류: 다음 차례에 다시 시도한다
+    } finally {
+      this.syncing = false;
+      if (this.syncActive) {
+        clearTimeout(this.syncTimer);
+        this.syncTimer = setTimeout(() => void this.syncOnce(), SYNC_POLL_MS);
+      }
     }
   }
 
@@ -275,6 +353,8 @@ class RealtimeSocket {
       TIMINGS.reconnectBackoffMinMs * 2 ** this.attempt,
     );
     this.attempt += 1;
+    // RT-03 계속 붙지 못하면(프록시 문제 등) 다시 붙을 때까지 /sync로 따라잡는다
+    if (this.attempt >= SYNC_FALLBACK_AFTER_FAILURES) this.startSync();
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.connect(), base / 2 + Math.random() * (base / 2));
   }

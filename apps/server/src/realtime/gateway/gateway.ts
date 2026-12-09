@@ -1,24 +1,17 @@
 import type { IncomingMessage, Server } from 'node:http';
 import type { Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import {
-  channelMembers,
-  sessions,
-  workspaceEventCounters,
-  workspaceMembers,
-  type Database,
-} from '@weave/db';
+import { sessions, type Database } from '@weave/db';
 import {
   ClientFrame,
   LIMITS,
   TIMINGS,
-  type Audience,
   type EphemeralPayload,
   type NotificationPayload,
   type PresenceState,
   type ServerFrame,
 } from '@weave/shared';
-import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import { WebSocket, WebSocketServer } from 'ws';
 import { loggableError } from '../../common/errors/loggable.js';
@@ -32,15 +25,15 @@ import {
   writeConnPresence,
   type ConnPresence,
 } from '../presence/presence.js';
-
-/** Redis로 받은(또는 DB에서 보충한) 기록 이벤트 */
-interface WireEvent {
-  wid: string;
-  seq: number;
-  type: string;
-  audience: Audience;
-  data: unknown;
-}
+import {
+  admitEvent,
+  loadViewerScopes,
+  readEvents,
+  REPLAY_PAGE,
+  replayStart,
+  retentionLost,
+  type WireEvent,
+} from '../replay/replay.js';
 
 interface Conn {
   id: string;
@@ -79,9 +72,6 @@ const WATCH_LIMIT: [number, number] = [10, 10_000];
  */
 export const MAX_CONNECTIONS_PER_USER = 10;
 
-export const MAX_REPLAY = 10_000;
-/** 재전송은 이 크기로 나눠 읽고 보낸다 (메모리·이벤트 루프 점유 제한) */
-export const REPLAY_PAGE = 500;
 export const GAP_WAIT_MS = 500;
 /**
  * 연결당 subscribe 빈도 제한. 클라이언트는 새 워크스페이스 bootstrap을 받을 때 정당하게 다시 구독하므로
@@ -476,31 +466,9 @@ export class Gateway {
 
   /** 참여 중인 모든 워크스페이스를 구독한다. 커서가 있으면 그 뒤 이벤트를 다시 보낸다 */
   private async subscribe(conn: Conn, cursors: Record<string, number>) {
-    const db = this.o.db;
-    const wss = await db
-      .select({ wid: workspaceMembers.workspaceId, lastSeq: workspaceEventCounters.lastSeq })
-      .from(workspaceMembers)
-      .innerJoin(
-        workspaceEventCounters,
-        eq(workspaceEventCounters.workspaceId, workspaceMembers.workspaceId),
-      )
-      .where(and(eq(workspaceMembers.userId, conn.userId), eq(workspaceMembers.status, 'active')));
-    const wids = wss.map((w) => w.wid);
-    const memberships = wids.length
-      ? await db
-          .select({ wid: channelMembers.workspaceId, cid: channelMembers.channelId })
-          .from(channelMembers)
-          .where(
-            and(
-              eq(channelMembers.userId, conn.userId),
-              inArray(channelMembers.workspaceId, wids),
-              isNull(channelMembers.leftAt),
-            ),
-          )
-      : [];
+    const scopes = await loadViewerScopes(this.o.db, conn.userId);
     const ready: Record<string, number> = {};
-    for (const { wid, lastSeq } of wss) {
-      const channels = new Set(memberships.filter((m) => m.wid === wid).map((m) => m.cid));
+    for (const { wid, lastSeq, channels } of scopes) {
       const cursor = cursors[wid] ?? lastSeq;
       // 먼저 "재전송 중"으로 등록한다: 이후 도착하는 실시간 이벤트는 큐에 쌓이고, 재전송이 끝난 뒤 보낸다.
       // DB를 읽은 뒤 등록하기 전까지 지나간 이벤트도 놓치지 않도록 정렬기의 현재 위치까지 재전송한다.
@@ -520,36 +488,19 @@ export class Gateway {
       sub.queue = [];
       this.send(conn, { t: 'resync_required', wid });
     };
-    if (cursor < upTo) {
-      // 따라잡을 양이 너무 많으면 전체 재로딩 (§7.5 4). seq는 워크스페이스 안에서 연속이다
-      if (upTo - cursor > MAX_REPLAY) return resync();
+    const start = replayStart(cursor, upTo);
+    // 따라잡을 양이 너무 많으면 전체 재로딩 (§7.5 4)
+    if (start === 'resync') return resync();
+    if (start === 'replay') {
       let from = cursor;
       for (;;) {
         if (conn.ws.readyState !== WebSocket.OPEN) return;
-        const rows = (
-          await this.o.db.execute<{
-            seq: string;
-            type: string;
-            audience_kind: string;
-            audience_id: string | null;
-            payload: unknown;
-          }>(sql`
-            SELECT seq, type, audience_kind, audience_id, payload FROM events
-             WHERE workspace_id = ${wid} AND seq > ${from} AND seq <= ${upTo} ORDER BY seq LIMIT ${REPLAY_PAGE}`)
-        ).rows;
+        const rows = await readEvents(this.o.db, wid, from, upTo, REPLAY_PAGE);
         // 보관 기간(48시간)이 지나 앞부분이 없으면 전체 재로딩
-        if (from === cursor && (rows.length === 0 || Number(rows[0]!.seq) !== cursor + 1))
-          return resync();
-        for (const r of rows)
-          this.deliver(conn, {
-            wid,
-            seq: Number(r.seq),
-            type: r.type,
-            audience: toAudience(r.audience_kind, r.audience_id),
-            data: r.payload,
-          });
+        if (from === cursor && retentionLost(cursor, rows)) return resync();
+        for (const e of rows) this.deliver(conn, e);
         if (rows.length < REPLAY_PAGE) break;
-        from = Number(rows.at(-1)!.seq);
+        from = rows.at(-1)!.seq;
       }
     }
     sub.replaying = false;
@@ -637,25 +588,9 @@ export class Gateway {
     if (!s || s.pending.size === 0 || s.filling) return;
     const upTo = Math.min(...s.pending.keys()) - 1;
     s.filling = (async () => {
-      const rows = (
-        await this.o.db.execute<{
-          seq: string;
-          type: string;
-          audience_kind: string;
-          audience_id: string | null;
-          payload: unknown;
-        }>(sql`
-          SELECT seq, type, audience_kind, audience_id, payload FROM events
-           WHERE workspace_id = ${wid} AND seq >= ${s.next} AND seq <= ${upTo} ORDER BY seq`)
-      ).rows;
-      for (const r of rows)
-        s.pending.set(Number(r.seq), {
-          wid,
-          seq: Number(r.seq),
-          type: r.type,
-          audience: toAudience(r.audience_kind, r.audience_id),
-          data: r.payload,
-        });
+      // 구멍 구간 [next, upTo]만 한 번에 읽는다
+      const rows = await readEvents(this.o.db, wid, s.next - 1, upTo, upTo - s.next + 1);
+      for (const e of rows) s.pending.set(e.seq, e);
       // DB에도 없는 seq(보관 기간 경과 등)는 건너뛴다
       if (!s.pending.has(s.next)) s.next = Math.min(...s.pending.keys());
       this.o.logger.warn({ wid, filled: rows.length }, 'gateway filled event gap from db');
@@ -680,24 +615,11 @@ export class Gateway {
   private deliver(conn: Conn, e: WireEvent) {
     const sub = conn.subs.get(e.wid);
     if (!sub || e.seq <= sub.cursor) return;
-    const data = e.data as { userIds?: string[]; channel?: { id: string } };
-    const joinedMe = e.type === 'channel.member_joined' && data.userIds?.includes(conn.userId);
-    const leftMe = e.type === 'channel.member_left' && data.userIds?.includes(conn.userId);
-    // 새로 참여한 사람도 이 이벤트를 받도록 먼저 구독 대상에 넣는다
-    if (joinedMe && data.channel) sub.channels.add(data.channel.id);
-    // 나 자신이 대상인 멤버십 이벤트는 현재 멤버십과 무관하게 보낸다 (재전송 때 이미 나간 채널의 member_left, RT-03).
-    // 페이로드는 채널 DTO와 userIds뿐이다
-    const allowed =
-      joinedMe ||
-      leftMe ||
-      e.audience.kind === 'workspace' ||
-      (e.audience.kind === 'channel' && sub.channels.has(e.audience.channelId)) ||
-      (e.audience.kind === 'user' && e.audience.userId === conn.userId);
+    // 권한 필터는 REST 폴백(GET /sync)과 같은 규칙이다 (realtime/replay)
+    const allowed = admitEvent(conn.userId, sub.channels, e);
     sub.cursor = e.seq;
     if (allowed)
       this.send(conn, { t: 'event', wid: e.wid, seq: e.seq, type: e.type, data: e.data });
-    // 나간 사람에게는 이 이벤트까지 보내고 구독 대상에서 뺀다
-    if (leftMe && data.channel) sub.channels.delete(data.channel.id);
   }
 
   private send(conn: Conn, frame: ServerFrame) {
@@ -762,12 +684,4 @@ export class Gateway {
       if (revoked.has(c.sessionId) && c.ws.readyState === WebSocket.OPEN)
         c.ws.close(4001, 'session revoked');
   }
-}
-
-function toAudience(kind: string, id: string | null): Audience {
-  return kind === 'channel'
-    ? { kind: 'channel', channelId: id! }
-    : kind === 'user'
-      ? { kind: 'user', userId: id! }
-      : { kind: 'workspace' };
 }

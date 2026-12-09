@@ -1,11 +1,15 @@
 import {
   createPushProvider,
+  createSearchProvider,
   createStorageProvider,
   DEFAULT_PUSH_HOSTS,
+  SEARCH_TIMEOUT_MS,
   type PushProvider,
+  type SearchProvider,
   type StorageProvider,
 } from '@weave/providers';
 import type { Config } from '../../config.js';
+import type { Connections } from './connections.js';
 
 /** 환경변수로 Provider 구현체를 고른다 (02 §5). 비즈니스 로직은 인터페이스만 안다 */
 export function createStorage(config: Config): StorageProvider {
@@ -30,6 +34,18 @@ export function createPush(config: Config): PushProvider {
       ? config.WEAVE_PUSH_ALLOWED_HOSTS
       : DEFAULT_PUSH_HOSTS,
     timeoutMs: 5_000,
+  });
+}
+
+/** SRCH 검색: postgres는 API의 DB 연결 풀을 같이 쓴다. 쿼리 한 번은 3초로 끊는다 (04 §8.4) */
+export function createSearch(
+  config: Config,
+  connections: Pick<Connections, 'pool'>,
+): SearchProvider {
+  return createSearchProvider({
+    driver: config.WEAVE_SEARCH_DRIVER,
+    pool: connections.pool,
+    timeoutMs: SEARCH_TIMEOUT_MS,
   });
 }
 

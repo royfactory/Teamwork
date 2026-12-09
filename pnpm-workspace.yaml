@@ -71,7 +71,11 @@ savePrefix: ''
 #  - esbuild: 플랫폼 바이너리는 optionalDependencies로 설치됨
 #  - ssh2, cpu-features: Testcontainers(dockerode)의 선택적 네이티브 가속
 #  - protobufjs: 설치 후 버전 안내 스크립트
+#  - electron: 설치 때 Electron 바이너리를 내려받는다 (apps/desktop, DESK-01)
+#  - electron-winstaller: Squirrel.Windows용. 설치 파일은 NSIS로 만들므로 쓰지 않는다
 allowBuilds:
+  electron: true
+  electron-winstaller: false
   cpu-features: false
   esbuild: false
   protobufjs: false

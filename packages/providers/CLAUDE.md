@@ -7,7 +7,7 @@
 | `StorageProvider` | S3 호환 → SeaweedFS | S3 / 사내 스토리지 | `WEAVE_STORAGE_DRIVER` | 구현됨 (`src/storage`) |
 | `MailProvider` | SMTP → Mailpit | SMTP / SES | `WEAVE_MAIL_DRIVER` | 구현됨 (`src/mail`, smtp·memory) |
 | `AuthProvider` | OIDC → mock-oauth2-server | Microsoft Entra ID | `WEAVE_AUTH_OIDC_ISSUER` | 아직 없음 (`src/auth` 빈 폴더, AUTH-04 때) |
-| `SearchProvider` | PostgreSQL + pg_bigm | 같음 → Meilisearch(규모 확대 시) | `WEAVE_SEARCH_DRIVER` | 아직 없음 (`src/search` 빈 폴더). 검색은 서버 `modules/search`가 SQL을 직접 쓴다 (04 §8.4) |
+| `SearchProvider` | PostgreSQL + pg_bigm | 같음 → Meilisearch(규모 확대 시) | `WEAVE_SEARCH_DRIVER` | 구현됨 (`src/search`, postgres. 메시지 본문 검색만, 결과는 ID. 권한 범위는 서버가 넘긴다, 04 §8.4). 계약 테스트는 실제 스키마가 필요해 서버 통합 테스트(`m3-followup.test.ts`)에서 돈다 |
 | `PushProvider` | Web Push (로컬 VAPID 키) | 운영 VAPID | `WEAVE_PUSH_DRIVER`, `WEAVE_PUSH_VAPID_*` | 구현됨 (`src/push`, webpush·memory, 호스트 허용 목록·사설 IP 차단) |
 
 ## 규칙

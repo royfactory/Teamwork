@@ -22,20 +22,19 @@ import {
   type SearchMessagesResponse,
   type SearchPeopleResponse,
 } from '@weave/shared';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { SearchCursorError, SearchTimeoutError, type SearchProvider } from '@weave/providers';
+import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Actor } from '../../common/auth/context.js';
-import { pgErrorCode } from '../../common/db/tx.js';
 import { DomainError } from '../../common/errors/domain-error.js';
-import { DB } from '../../common/infra/tokens.js';
+import { DB, SEARCH } from '../../common/infra/tokens.js';
 import { dmMemberMap, toChannelDto } from '../channels/channel.repo.js';
 import { toFileDto } from '../files/file.repo.js';
 import { toMessageDto } from '../messages/message.mapper.js';
 import { withMessageExtras } from '../reactions/reaction.repo.js';
 import { toUserDto } from '../users/user.mapper.js';
 
-/** 검색 쿼리 한 번의 상한 (statement_timeout) */
-export const SEARCH_TIMEOUT_MS = 3_000;
-const PG_QUERY_CANCELED = '57014';
+/** 1글자 검색어는 최근 이 기간으로 좁힌다 (05 §4.5) */
+const NARROW_RECENT_DAYS = 90;
 const escapeLike = (s: string) => s.replace(/[%_\\]/g, '\\$&');
 const contains = (s: string) => `%${escapeLike(s)}%`;
 const enc = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -74,11 +73,15 @@ export function highlightRanges(text: string, needles: string[]): SearchHighligh
 
 /**
  * SRCH-01/02/04/05/06 검색. 권한은 검색할 때 계산한다: 공개 채널 + 내가 멤버인 비공개 채널·DM (05 §4.4).
- * 본문 검색은 pg_bigm GIN(`content_text LIKE likequery(...)`)을 탄다 (05 §4.5). LIKE라 영문 대소문자를 구분한다
+ * 메시지 본문 검색은 SearchProvider(04 §8.4, MVP는 pg_bigm)가 하고, 수식어 해석·권한 범위·결과 조립은 여기서 한다.
+ * 파일명·채널·사람 탭은 DB 조회라 여기서 직접 한다
  */
 @Injectable()
 export class SearchService {
-  constructor(@Inject(DB) private readonly db: Database) {}
+  constructor(
+    @Inject(DB) private readonly db: Database,
+    @Inject(SEARCH) private readonly provider: SearchProvider,
+  ) {}
 
   private accessible(actor: Actor): SQL {
     return sql`(${channels.type} = 'public' OR EXISTS (SELECT 1 FROM channel_members scm WHERE scm.workspace_id = ${actor.workspaceId} AND scm.channel_id = ${channels.id} AND scm.user_id = ${actor.userId} AND scm.left_at IS NULL))`;
@@ -152,11 +155,6 @@ export class SearchService {
     return { from, inChannels, inUsers };
   }
 
-  /** 검색자 시간대의 날짜 0시 (YYYY-MM-DD + n일) */
-  private dayStart(date: string, tz: string, plusDays = 0): SQL {
-    return sql`((${date}::date + ${plusDays}::int)::timestamp AT TIME ZONE ${tz})`;
-  }
-
   async messages(
     actor: Actor,
     raw: { q: string; sort: 'relevance' | 'recent'; cursor?: string | undefined; limit: number },
@@ -211,77 +209,39 @@ export class SearchService {
         .length;
     const narrowed = needles.length > 0 && needles.every((n) => graphemes(n) < 2);
     const inIds = [...resolved.inChannels, ...resolved.inUsers].flatMap((r) => r.ids);
-    const conds: SQL[] = [
-      eq(messages.workspaceId, wid),
-      eq(messages.kind, 'user'),
-      isNull(messages.deletedAt),
-      // SRCH-06 접근 가능한 대화방 (검색할 때 계산)
-      sql`${messages.channelId} IN (SELECT c.id FROM channels c WHERE c.workspace_id = ${wid} AND (c.type = 'public' OR EXISTS (SELECT 1 FROM channel_members scm WHERE scm.workspace_id = ${wid} AND scm.channel_id = c.id AND scm.user_id = ${actor.userId} AND scm.left_at IS NULL)))`,
-      ...needles.map((n) => sql`${messages.contentText} LIKE likequery(${n})`),
-    ];
-    if (resolved.from.length)
-      conds.push(inArray(messages.userId, [...new Set(resolved.from.flatMap((r) => r.ids))]));
-    if (inIds.length) conds.push(inArray(messages.channelId, [...new Set(inIds)]));
-    if (q.before) conds.push(sql`${messages.createdAt} < ${this.dayStart(q.before, tz)}`);
-    if (q.after) conds.push(sql`${messages.createdAt} >= ${this.dayStart(q.after, tz, 1)}`);
-    if (q.on)
-      conds.push(
-        sql`${messages.createdAt} >= ${this.dayStart(q.on, tz)} AND ${messages.createdAt} < ${this.dayStart(q.on, tz, 1)}`,
-      );
-    if (q.has.includes('file')) conds.push(eq(messages.hasFiles, true));
-    if (q.has.includes('link')) conds.push(eq(messages.hasLinks, true));
-    if (q.isThread) conds.push(isNotNull(messages.threadRootId));
-    if (narrowed) conds.push(sql`${messages.createdAt} > now() - interval '90 days'`);
-
-    const limit = raw.limit;
-    let rows: Array<typeof messages.$inferSelect> = [];
-    let next: string | null = null;
+    let found: { ids: string[]; nextCursor: string | null };
     try {
-      await this.db.transaction(async (tx) => {
-        // 한 번의 검색이 DB를 오래 붙잡지 않도록 (SRCH-01 p95 1초 목표, 넘으면 사용자에게 다시 시도 안내)
-        await tx.execute(sql`SET LOCAL statement_timeout = ${sql.raw(String(SEARCH_TIMEOUT_MS))}`);
-        if (raw.sort === 'recent' || needles.length === 0) {
-          const cur = dec<{ at: string; id: string }>(raw.cursor);
-          const page = await tx
-            .select({ m: messages, at: sql<string>`${messages.createdAt}::text` })
-            .from(messages)
-            .where(
-              and(
-                ...conds,
-                cur
-                  ? sql`(${messages.createdAt}, ${messages.id}) < (${cur.at}::timestamptz, ${cur.id}::uuid)`
-                  : undefined,
-              ),
-            )
-            .orderBy(desc(messages.createdAt), desc(messages.id))
-            .limit(limit + 1);
-          rows = page.slice(0, limit).map((r) => r.m);
-          const last = page[limit - 1];
-          if (page.length > limit && last) next = enc({ at: last.at, id: last.m.id });
-        } else {
-          // 관련도 = 유사도 × 90일 최신성 감쇠 (05 §4.5). 관련도 순서는 다시 계산하기 어려워 offset 커서를 쓴다
-          const cur = dec<{ offset: number }>(raw.cursor);
-          const offset = Math.min(Math.max(cur?.offset ?? 0, 0), 1000);
-          const score = sql`bigm_similarity(${messages.contentText}, ${needles[0]!}) * exp(-extract(epoch FROM now() - ${messages.createdAt}) / 7776000)`;
-          const page = await tx
-            .select()
-            .from(messages)
-            .where(and(...conds))
-            .orderBy(desc(score), desc(messages.createdAt), desc(messages.id))
-            .limit(limit + 1)
-            .offset(offset);
-          rows = page.slice(0, limit);
-          if (page.length > limit) next = enc({ offset: offset + limit });
-        }
-      });
+      // 권한 범위(access)·workspaceId는 서버가 정해 넘긴다. 구현체는 쿼리 안에서 현재 멤버십으로 거른다 (SRCH-06)
+      found = await this.provider.searchMessages(
+        {
+          workspaceId: wid,
+          access: { userId: actor.userId },
+          needles,
+          fromUserIds: [...new Set(resolved.from.flatMap((r) => r.ids))],
+          channelIds: [...new Set(inIds)],
+          before: q.before,
+          after: q.after,
+          on: q.on,
+          timezone: tz,
+          hasFile: q.has.includes('file'),
+          hasLink: q.has.includes('link'),
+          isThread: q.isThread,
+          ...(narrowed ? { recentDays: NARROW_RECENT_DAYS } : {}),
+        },
+        { sort: raw.sort, cursor: raw.cursor, limit: raw.limit },
+      );
     } catch (err) {
-      if (pgErrorCode(err) === PG_QUERY_CANCELED)
+      if (err instanceof SearchTimeoutError)
         throw new DomainError(
           'SERVICE_UNAVAILABLE',
           '검색이 너무 오래 걸립니다. 검색어를 더 구체적으로 입력해 보세요',
         );
+      if (err instanceof SearchCursorError)
+        throw new DomainError('VALIDATION_FAILED', '커서가 올바르지 않습니다');
       throw err;
     }
+    const rows = await this.hydrate(actor, found.ids);
+    const next = found.nextCursor;
     const dtos = await withMessageExtras(this.db, wid, rows.map(toMessageDto), actor.userId);
     const chanIds = [...new Set(rows.map((r) => r.channelId))];
     const chans = chanIds.length
@@ -305,6 +265,29 @@ export class SearchService {
       issues: q.issues,
       narrowedToRecent: narrowed,
     };
+  }
+
+  /**
+   * 검색 결과 ID → 메시지 행 (순서 유지). 구현체가 무엇이든 서버가 다시 한 번 같은 권한 조건(공개 채널 + 내가 활성 멤버)과
+   * 워크스페이스·삭제 여부를 확인한다 (ADM-03, 외부 인덱스가 늦게 반영돼도 볼 수 없는 메시지를 내보내지 않는다)
+   */
+  private async hydrate(actor: Actor, ids: string[]) {
+    if (ids.length === 0) return [];
+    const wid = actor.workspaceId;
+    const found = await this.db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.workspaceId, wid),
+          inArray(messages.id, ids),
+          eq(messages.kind, 'user'),
+          isNull(messages.deletedAt),
+          sql`${messages.channelId} IN (SELECT c.id FROM channels c WHERE c.workspace_id = ${wid} AND (c.type = 'public' OR EXISTS (SELECT 1 FROM channel_members scm WHERE scm.workspace_id = ${wid} AND scm.channel_id = c.id AND scm.user_id = ${actor.userId} AND scm.left_at IS NULL)))`,
+        ),
+      );
+    const byId = new Map(found.map((m) => [m.id, m]));
+    return ids.flatMap((id) => byId.get(id) ?? []);
   }
 
   /** SRCH-05 최근 검색어: 같은 검색어는 시각만 갱신, 10개를 넘으면 오래된 것부터 지운다 */

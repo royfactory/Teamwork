@@ -689,7 +689,7 @@ DELETE FROM mention_inbox
 - **구현 결과 (2026-12-08)**: 마이그레이션은 `0000_extensions`(직접) → `0001_init`(Drizzle Kit) → `0002_search_events`(직접: pg_bigm GIN 3개, COALESCE UNIQUE 2개, `events` 파티션, `weave_ensure_event_partitions()`/`weave_drop_old_event_partitions()` 함수). 파티션을 미리 못 만든 경우에 대비해 `events_default` 파티션을 안전망으로 둔다.
 - **현재 마이그레이션 (2026-12-09, 13개)**: M1 `0000`~`0003`(세션 갱신 유예) · M2 `0004_m2_threads_reactions_activity`, `0005_m2_backfill_partial_indexes`, `0006_jobs_mail_invite`, `0007_mention_notified_jobs_dead`, `0008_backfill_mentions_notified` · M3 `0009_m3_files_push_avatar_jobs`, `0010_m3_keyword_len_check`, `0011_m3_user_level_files_jobs`(아바타 원본·`avatar.process`의 `workspace_id` NULL 허용), `0012_jobs_notify_push`.
 - **검색 성능 기준선** (메시지 100만 건, 로컬 Docker, 캐시가 데워진 상태, 05 §4.5 쿼리 그대로): 흔한 검색어(워크스페이스의 약 5%가 일치) 관련도순 260ms · 최신순 135ms, 드문 검색어 179ms, 결과 없음 14ms. SRCH-01 목표(p95 1초)를 만족한다. 시드 문장 종류가 적어 실제 분포와 다르므로 운영 데이터로 다시 잰다.
-- **M3 QA 측정 (2026-12-09, 화면에서 검색까지, `tests/e2e/specs/perf/srch01.spec.ts`)**: p95 649ms, 가장 느린 검색어 "배포" 815ms. 결과가 많은 검색어는 여유가 작다(00 열린 질문).
+- **M4 QA 측정 (2026-12-09, `tests/e2e/specs/perf/srch01.spec.ts`, 메시지 1,000,014건)**: p95 647ms(M3 649ms), 관련도순 "배포" p95 681ms(M3 815ms). 결과가 많은 검색어가 여전히 가장 느리다(04 §8.4, 00 열린 질문).
 
 ---
 

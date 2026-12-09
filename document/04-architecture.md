@@ -1,7 +1,7 @@
 # 시스템 아키텍처 및 API 설계 (MVP)
 
 > 기준 문서: [02-mvp-scope.md](./02-mvp-scope.md), [03-requirements.md](./03-requirements.md)
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검) · 상태: **초안 (v0.3)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, M4 데스크톱 보안 검토·QA 점검) · 상태: **초안 (v0.4)**
 > 상세 테이블 정의는 `05-erd.md`에서 다룬다. 이 문서에는 아키텍처를 이해하는 데 필요한 정도만 적는다.
 
 ---
@@ -97,7 +97,21 @@
 - Electron 셸은 **서버에 호스팅된 웹 앱 URL을 로드**한다. 웹을 배포하면 데스크톱에도 바로 반영되고, 셸 자체는 가끔만 업데이트하면 된다(DESK-04).
 - 데스크톱 전용 기능(OS 알림, 뱃지, 트레이, 딥링크, 자동 실행)은 `preload`의 `window.weaveDesktop` 브리지로만 노출한다.
 - 웹 앱은 `window.weaveDesktop`이 있는지 보고 데스크톱 모드인지 판단한다. 데스크톱 모드면 Web Push 대신 브리지로 알림을 띄운다.
+- 트레이 "방해금지" 토글(`toggle-dnd` 명령, 2026-12-09 구현 중 결정): 웹이 받아 꺼져 있으면 수동 방해금지 1시간(`PUT /me/dnd`), 켜져 있으면 해제(`DELETE /me/dnd`, 스케줄은 그대로)한다. 방해금지 상태의 진실은 서버이고, 트레이 체크 표시는 웹이 `setDndState`로 알린다 (03 DESK-03).
 - 보안: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. 허용 origin이 아닌 페이지로 이동하면 막고 외부 브라우저로 연다.
+- 보안 세부 (2026-12-09 보안 검토):
+  - 브리지는 `WEAVE_WEB_ORIGIN`의 최상위 프레임에만 응답하고, IPC 인자는 main이 `packages/shared`의 Zod 스키마로 다시 검증한다.
+  - origin 비교는 http(s) URL만 한다. `blob:`·`filesystem:`은 막는다.
+  - iframe은 웹 앱, 파일 저장소(`WEAVE_DESKTOP_STORAGE_ORIGINS`), Chromium 내장 PDF 뷰어 확장 프레임만 연다. PDF 뷰어 프레임을 막으면 PDF 미리보기가 빈 화면이 된다.
+  - 새 창을 외부 브라우저로 넘기는 것은 최상위 프레임이 요청했을 때만이다. Electron이 요청 프레임을 알려 주지 않아 referrer로 판단한다.
+  - 웹의 iframe `sandbox`는 쓰지 않는다. 이유: Chromium이 sandbox 프레임에서는 PDF를 보여 주지 않는다. 대신 셸이 `web-contents-created`에서 메인 창이 아닌 모든 webContents(PDF 뷰어·게스트 등)에 대해 새 창을 언제나 거부하고, 이동은 웹 앱·저장소 origin만 허용한다. 기본 브라우저로도 넘기지 않는다. 메인 창의 규칙은 그대로다.
+  - Electron 45.6.1에서 PDF 뷰어는 메인 창 webContents 안의 프레임으로 열리는 것을 확인했다(별도 webContents 없음). 그래서 위 webContents 규칙은 앞으로 생길 게스트를 위한 방어다.
+  - 권한 요청은 기본 거부한다(클립보드 쓰기·전체 화면만 허용). Bluetooth·HID·Serial·USB 장치는 언제나 거부한다.
+  - 로드 실패 등 셸 로그에는 URL의 origin + 경로만 남긴다(쿼리의 서명·토큰이 로그에 남지 않게).
+  - Electron 퓨즈: `runAsNode`·`NODE_OPTIONS`·`--inspect` 끔, asar 무결성 검사, asar 밖 코드 로드 금지.
+- 설치 파일 설정: `WEAVE_WEB_ORIGIN`과 `WEAVE_DESKTOP_UPDATE_FEED`를 빌드할 때 박는다. 둘 다 https여야 하고, 없으면 빌드가 실패한다. 설치된 앱은 환경변수로 바꿀 수 없고, 웹 origin이 없거나 https가 아니면 시작하지 않는다. 루프백 http는 개발 실행과 E2E에서만 허용한다.
+- 앱 아이콘: 회사 심볼 원본 SVG가 아직 없어 셸이 임시 심볼을 코드로 그린다. 배포 빌드는 원본 SVG(`packages/ui/assets/brand/*.svg`)가 없으면 실패한다(`WEAVE_DESKTOP_ALLOW_PLACEHOLDER_ICON=1`이면 경고만, 06 §6·D7).
+- 배포 OS는 Windows 10+와 macOS 12+다(02 §4). **Linux 설치 파일은 배포하지 않는다.** 이유: AppImage 자동 업데이트는 서명을 확인하지 않아 DESK-04의 "서명된 설치 파일만 적용"을 지킬 수 없다. 셸도 Linux에서는 업데이트를 확인하지 않는다(개발·E2E 실행만 지원).
 
 ---
 
@@ -198,12 +212,12 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 | 멱등성 | 메시지 생성은 `clientMsgId`, 그 밖의 생성 API는 `Idempotency-Key` 헤더(선택) |
 | 에러 형식 | `{ "error": { "code": "CHANNEL_NOT_FOUND", "message": "...", "details": {} } }` |
 | 권한 없음 | 리소스가 있는지 숨겨야 하는 경우 `404` (ADM-03) |
-| Rate limit | `429` + `Retry-After` 헤더. 사용자별: 메시지 전송·편집 초당 5건, 채널 생성 분당 20, DM 열기·멤버 추가 분당 30, 워크스페이스 생성 시간당 5, `PATCH /me` 분당 20, WS 티켓 분당 30. IP별: 로그인 분당 30. 클라이언트 IP는 `WEAVE_TRUST_PROXY`로 지정한 프록시의 `X-Forwarded-For`만 믿는다(기본: 믿지 않음) |
+| Rate limit | `429` + `Retry-After` 헤더. 사용자별: 메시지 전송·편집 초당 5건, 채널 생성 분당 20, DM 열기·멤버 추가 분당 30, 워크스페이스 생성 시간당 5, `PATCH /me` 분당 20, WS 티켓 분당 30, `GET /sync` 분당 120. IP별: 로그인 분당 30. 클라이언트 IP는 `WEAVE_TRUST_PROXY`로 지정한 프록시의 `X-Forwarded-For`만 믿는다(기본: 믿지 않음) |
 | 이벤트 커서 | 변경 API의 응답 헤더 `X-Event-Seq`. 클라이언트가 자기 변경을 중복 적용하지 않게 한다 |
 
 ### 6.2 엔드포인트 목록
 
-> 구현 현황(2026-12-09 점검): 아래 표에서 **아직 코드에 없는 경로**는 AUTH-01·03·04(`/auth/signup`·`verify-email`·`password/*`·`sso/*`, Entra 연결 때), ADM 단계의 `GET·PATCH /workspaces/{wid}`·`/members`·`/leave`·`/transfer-ownership`·`/workspaces/discover`, 그리고 `GET /sync`(WebSocket을 쓸 수 없을 때의 폴백, §7.5)다. 나머지는 컨트롤러와 일치한다.
+> 구현 현황(2026-12-09 점검): 아래 표에서 **아직 코드에 없는 경로**는 AUTH-01·03·04(`/auth/signup`·`verify-email`·`password/*`·`sso/*`, Entra 연결 때), ADM 단계의 `GET·PATCH /workspaces/{wid}`·`/members`·`/leave`·`/transfer-ownership`·`/workspaces/discover`다. 나머지는 컨트롤러와 일치한다(`GET /sync`는 2026-12-09 구현).
 
 **인증 / 계정 (AUTH)**
 | Method | Path | 설명 | ID |
@@ -293,7 +307,7 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 **검색 / Activity / 상태**: `/search/*`, `/quick-switch`, `/activity`는 앞에 `/workspaces/{wid}`가 붙는다. `/me/*`는 사용자 단위라 붙지 않는다.
 | Method | Path | 설명 | ID |
 |---|---|---|---|
-| GET | `/search/messages?q=&sort=relevance\|recent&cursor=&limit=20` | 메시지 검색 → `{ hits: [{ message, channel, highlights, isThreadReply }], nextCursor, resolved, issues, narrowedToRecent }`. 수식어는 서버가 `parseSearchQuery`로 다시 파싱하고 from:/in: 이름을 권한 안에서 ID로 해석한다. 검색어는 최근 검색어에 남는다 | SRCH-01, 02, 05 |
+| GET | `/search/messages?q=&sort=relevance\|recent&cursor=&limit=20` | 메시지 검색 → `{ hits: [{ message, channel, highlights, isThreadReply }], nextCursor, resolved, issues, narrowedToRecent }`. 수식어는 서버가 `parseSearchQuery`로 다시 파싱하고 from:/in: 이름을 권한 안에서 ID로 해석한다. 검색어는 최근 검색어에 남는다. `cursor` 모양이 잘못되면 400 `VALIDATION_FAILED`. 본문 검색은 `SearchProvider`(§9)가 ID만 돌려주고 API가 권한을 다시 확인한다 | SRCH-01, 02, 05 |
 | GET | `/search/files?q=&kind=` · `/search/channels?q=` · `/search/people?q=` | 탭별 검색 (파일명·형식 / 채널 이름·주제·설명 / 이름·표시 이름·직함). 커서 페이지 | SRCH-04 |
 | GET · DELETE | `/search/recent` · `/search/recent?q=` | 최근 검색어 10개 / 하나 지우기 | SRCH-05 |
 | GET | `/quick-switch?q=&limit=` | 빠른 전환기 서버 보강 결과 → `{ items: (channel \| user)[] }`. "최근 방문"은 클라이언트 로컬 | SRCH-03 |
@@ -303,7 +317,7 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 | GET · PUT · DELETE | `/me/dnd` | 방해금지 상태 `DndDto` / 수동 설정 `{ until }`(프리셋은 클라이언트가 내 시간대로 계산) / 수동 해제. 시작·끝날 때 `user.updated`(`dndUntil`) | NOTI-05 |
 | PUT | `/me/dnd/schedule` | `{ schedule: { mon: ["22:00","08:00"], … } \| null }` 요일별 시간대(내 시간대 기준), 전체 교체 | NOTI-05 |
 | PUT | `/me/presence` | `{ manual: "away" \| "auto" }` → `PresenceDto` | PRES-01 |
-| GET | `/sync?cursors=` | 델타 동기화 (§7.5) | RT-03 |
+| GET | `/sync?cursors={wid}:{seq},…` | 델타 동기화 REST 폴백 (§7.5). 워크스페이스 경로 밖(여러 워크스페이스를 한 번에) → `SyncResponse { workspaces: [{ wid, events(WS `event` 프레임과 같은 모양), cursor, hasMore, resyncRequired }] }`. 활성 멤버인 워크스페이스만 답하고(다른 커서는 무시), 커서를 안 보낸 워크스페이스는 현재 위치만. 워크스페이스마다 한 번에 500건까지 살펴보고, 응답 전체 이벤트 크기는 1MB(`LIMITS.syncResponseMaxBytes`)까지 — 남으면 `hasMore`. 사용자별 분당 120번 | RT-03 |
 
 ### 6.3 Bootstrap 응답
 워크스페이스에 처음 들어올 때 **요청 한 번**으로 사이드바를 그릴 수 있도록 한다.
@@ -431,7 +445,10 @@ API 트랜잭션
 1. 클라이언트는 워크스페이스별로 마지막으로 적용한 `seq`를 기억한다.
 2. 다시 연결하면 `subscribe { cursors }`를 보낸다. Gateway는 커서 이후 이벤트를 DB에서 500건씩 나눠 읽어, 권한으로 걸러서 보낸 뒤 `ready`를 보낸다. 권한은 **현재** 멤버십으로 거르되, 나 자신이 대상인 `channel.member_joined`/`member_left`는 현재 멤버십과 무관하게 보낸다(끊긴 동안 나간 채널을 사이드바에서 지울 수 있도록).
    - 한 연결의 subscribe는 차례대로(직렬) 처리하고, 10초에 5번을 넘으면 `error { code: 'RATE_LIMITED' }`를 보내고 그 프레임은 무시한다. 새 워크스페이스에 들어가 bootstrap을 받을 때 다시 구독하는 것은 정상 동작이다.
-3. 연결이 살아 있는 동안 생긴 구멍은 Gateway가 메운다(§7.4). 클라이언트는 받은 이벤트 가운데 가장 큰 `seq`를 커서로 저장하기만 한다. `GET /sync?cursors=`는 WebSocket 연결을 쓸 수 없을 때(프록시 문제 등) 쓰는 폴백이다.
+3. 연결이 살아 있는 동안 생긴 구멍은 Gateway가 메운다(§7.4). 클라이언트는 받은 이벤트 가운데 가장 큰 `seq`를 커서로 저장하기만 한다. `GET /sync?cursors=`는 WebSocket 연결을 쓸 수 없을 때(프록시 문제 등) 쓰는 폴백이다. 범위·권한 필터·resync 판정은 Gateway 재전송과 **같은 코드**(`realtime/replay`)를 쓴다. 다만 요청 사이에 상태를 들고 있지 않아 페이지(500건)마다 현재 멤버십에서 다시 거른다 — Gateway보다 더 보낼 수 있는 경우는 지금 멤버인 대화방의 이벤트뿐이다(03 §17 Q8과 같은 성격 — M4 QA에서 멤버가 아니던 기간의 메시지 이벤트도 보내는 것을 실제로 확인했다. 결정은 ADM에서). 응답 하나는 워크스페이스마다 500건, 전체 이벤트 JSON 합계 1MB(`LIMITS.syncResponseMaxBytes`)를 넘기기 전에 멈추고 `hasMore`로 알린다(이벤트 하나가 1MB를 넘어도 응답마다 최소 한 건은 보내 진행을 보장). 클라이언트는 `hasMore`면 받은 `cursor`로 곧바로 다시 부른다.
+   - 클라이언트 폴백 규칙(2026-12-09 구현 중 결정, `apps/web/src/realtime/socket.ts`): WebSocket 연결이 **연속 3번** 실패하면 시작해 **15초**마다 부른다. 한 차례에 `hasMore`를 따라 **최대 10페이지**(서버 한도 분당 120번보다 훨씬 적다), 이벤트는 WS `event` 프레임과 같은 처리기(seq ≤ 커서는 버림), 응답 `cursor`로 커서를 옮기고, `resyncRequired`면 bootstrap을 다시 불러온다. WebSocket이 다시 열리면(`ready`) 멈춘다 (03 §13 RT-03).
+   - 연속 실패 수는 `onopen`이 아니라 **`ready`를 받았을 때만** 0으로 돌린다. 열리자마자(ready 전) 끊기는 연결도 실패로 세어 백오프가 늘고 폴백이 시작된다.
+   - 📝 보정(2026-12-09): M4 QA에서 `onopen`에 실패 수를 지우면 "열리자마자 끊김"이 반복될 때 폴백이 영영 시작되지 않는 버그를 찾아 `ready` 기준으로 바꿨다(`tests/e2e/specs/m4-sync.spec.ts`).
 4. 커서가 보관 기간(48시간) 밖이거나 따라잡을 이벤트가 1만 건을 넘으면 `resync_required`를 보낸다. 클라이언트는 bootstrap을 다시 불러오고 TanStack Query 캐시를 무효화한다.
 5. 메시지 목록 캐시는 `channel_seq` 기준으로 병합한다. 같은 `id`는 덮어쓰고, 비어 있는 구간은 화면에 다시 보일 때 불러온다.
 
@@ -504,7 +521,7 @@ Client: 화면에 보일 파일의 서명 URL을 POST /files/urls로 한 번에 
 - Worker 분류(FILE-06): 미리보기 종류는 **판별한 실제 형식**(`file-type`, 앞 4KB)으로만 정한다 — `image/jpeg·png·gif·webp`→image, `application/pdf`→pdf, `video/mp4·webm`→video, 나머지 none. 실행 파일로 판별되거나 SVG·HTML·XML(선언 형식·확장자 포함)이면 `attachmentOnly`(미리보기 없음, 항상 `attachment`, 원본 Content-Type은 `application/octet-stream`). 50MB 초과·1억 픽셀 초과 이미지는 썸네일을 만들지 않는다. 디코딩 실패는 `failed`(파일 카드로 표시).
 - 아바타(AUTH-06)는 `files`에 `purpose=avatar`·`workspace_id=NULL`로 올리고, Worker(`avatar.process`)가 실제 형식을 확인한 뒤 정사각형 32/72/192px webp를 `users/{uid}/avatar/v{버전}/{크기}.webp`로 만든다(이전 버전은 지운다).
   `UserDto.avatarUrls`는 스토리지 서명 URL이 아니라 **API 경로 + HMAC 서명**(`/avatars/{uid}/{버전}/{크기}.webp?exp=&sig=`)이다. `<img>`가 그대로 쓸 수 있다.
-  만료는 하루 단위로 내림한 날 + 2일이라 같은 날에는 같은 URL(캐시 유지)이고, 받은 뒤 24~48시간 유효하다. `expiresAt`은 이 만료와 같다. 서명에 만료가 들어가므로 오래된 URL을 계속 쓸 수 없다.
+  만료는 하루 단위(`TIMINGS.avatarUrlBucketMs`)로 내림한 날 + 2일이라 같은 날에는 같은 URL(캐시 유지)이고, 받은 뒤 24~48시간 유효하다. `expiresAt`은 이 만료와 같다. 서명에 만료가 들어가므로 오래된 URL을 계속 쓸 수 없다.
 
 > 📝 **보정 (M3 보안 검토)**: 처음에는 버전만 서명해 버전이 바뀔 때까지 영원히 유효했다. 퇴사·이동한 사람이 예전에 받은 URL로 계속 볼 수 있어 만료를 서명에 넣었다(하루 단위 버킷으로 캐시는 유지).
 
@@ -512,16 +529,21 @@ Client: 화면에 보일 파일의 서명 URL을 POST /files/urls로 한 번에 
 
 ### 8.4 검색 (SRCH)
 ```ts
-interface SearchProvider {
-  indexMessage(doc: MessageDoc): Promise<void>;
-  removeMessage(id: string): Promise<void>;
-  searchMessages(q: ParsedQuery, accessibleChannelIds: string[], page: Cursor): Promise<Result>;
+interface SearchProvider {            // packages/providers/src/search
+  indexMessage(doc: MessageDoc): Promise<void>;           // postgres: 아무것도 안 함 (같은 트랜잭션에서 GIN 반영)
+  removeMessage(workspaceId: string, id: string): Promise<void>;
+  searchMessages(
+    q: { workspaceId; access: { userId }; needles; fromUserIds?; channelIds?; before?; after?; on?; timezone;
+         hasFile?; hasLink?; isThread?; recentDays? },
+    page: { sort: 'relevance' | 'recent'; cursor?; limit },
+  ): Promise<{ ids: string[]; nextCursor: string | null }>;   // 시간 초과 SearchTimeoutError, 위조 커서 SearchCursorError
 }
 ```
 - **MVP 구현(PostgresSearchProvider)**: `messages.content_text`에 `pg_bigm` GIN 인덱스를 건다. 인덱싱은 트랜잭션 안에서 바로 반영되므로 SRCH-06의 5초 목표를 자연히 만족한다.
-- **현재 구현**: `SearchProvider`로 분리하지 않고 `modules/search/search.service.ts`가 SQL을 직접 쓴다(아래 "열린 결정").
+- **역할 나누기**: 서버 `modules/search`가 수식어 파싱·제한 검사·이름 → ID 해석·권한 범위(`workspaceId`, `access`)를 정해 넘기고, Provider는 정렬된 메시지 ID만 돌려준다. 서버는 그 ID를 다시 같은 권한 조건으로 읽어(`hydrate`) `MessageDto`를 만든다 — 외부 엔진의 인덱스가 늦어도 볼 수 없는 메시지를 내보내지 않는다. 구현체는 `WEAVE_SEARCH_DRIVER`(`postgres`)로 고른다. 파일명·채널·사람 탭(SRCH-04)은 DB 조회라 서버가 직접 한다.
+- 📝 보정(2026-12-09, 설계서 점검 C1): 처음 시그니처의 `accessibleChannelIds` 대신 `access: { userId }`를 넘긴다. 아래 권한 필터 보정(쿼리 안 조건)을 Provider 뒤에서도 유지하기 위해서다. Meilisearch 구현 때 채널 ID 목록이 필요하면 `access`에 종류를 더한다.
 - **권한 필터**: 검색 쿼리 안에 "공개 채널이거나 내가 활성 멤버인 채널" 조건(`channel_id IN (SELECT … FROM channels … type='public' OR EXISTS (channel_members … left_at IS NULL))`)을 넣는다. 검색할 때마다 현재 멤버십으로 검사하므로 내보내진 사람은 바로 볼 수 없다(SRCH-06).
-- **제한**: 검색어는 단어·"문구"를 합쳐 10개(`searchTermsMax`), `from:`·`in:`은 각각 10개. 쿼리 하나는 `SET LOCAL statement_timeout = 3000`(3초)로 끊고 더 구체적인 검색어를 안내한다. 관련도순은 offset 커서라 1,000번째까지만 넘길 수 있다(최신순은 `(created_at, id)` 커서로 제한 없음). 1글자 검색어는 최근 90일로 좁힌다(`narrowedToRecent`). LIKE 기반이라 영문 대소문자를 구분한다.
+- **제한**: 검색어는 단어·"문구"를 합쳐 10개(`searchTermsMax`), `from:`·`in:`은 각각 10개(서버가 검사). 쿼리 하나는 Provider가 읽기 전용 트랜잭션 안에서 `SET LOCAL statement_timeout = 3000`(3초, `SEARCH_TIMEOUT_MS`)으로 끊고 더 구체적인 검색어를 안내한다. 관련도순은 offset 커서라 1,000번째까지만 넘길 수 있다(최신순은 `(created_at, id)` 커서로 제한 없음). 1글자 검색어는 최근 90일로 좁힌다(`narrowedToRecent`). LIKE 기반이라 영문 대소문자를 구분한다.
 - 📝 보정(2026-12-09, M3 구현): 권한 필터를 미리 계산한 ID 배열(`ANY($ids)`) 대신 쿼리 안 조건으로 바꿨다. 채널이 많은 사용자의 배열 전달이 필요 없고 멤버십 변경과 검사 사이 틈이 없다.
 - **수식어 파싱**: `packages/shared/src/search-query/`의 `parseSearchQuery`·`formatSearchQuery`(순수 함수)를 클라이언트와 서버가 함께 쓴다. 필터 UI와 수식어를 양방향으로 동기화하는 데 쓴다(SRCH-02).
   - 수식어: `from:@이름`, `in:#채널`(또는 `in:채널`), `in:@이름`(DM), `before:`·`after:`·`on:YYYY-MM-DD`, `has:file|link`, `is:thread`. 이름은 대소문자 무시, 공백이 있으면 `from:"남궁 리아"`. `"정확한 문구"`.
@@ -529,8 +551,8 @@ interface SearchProvider {
   - 파서는 토큰만 뽑는다. 사람·채널 이름을 ID로 바꾸는 일은 서버가 권한 안에서 하고 결과의 `resolved`로 알려준다(못 찾으면 결과 0건).
   - 날짜 경계는 **검색하는 사람의 시간대** 기준: `before:D` = D 00:00 이전, `after:D` = D 다음 날 00:00 이후, `on:D` = D 하루.
 - **정렬**: 관련도순은 `bigm_similarity`에 최신 가중치를 곱해서 계산하고, 최신순은 `created_at DESC`.
-- **전환 기준**: 메시지가 1천만 건을 넘거나 p95가 1초를 넘으면 `MeilisearchProvider`로 바꾸고, Worker의 인덱싱 작업을 활성화한다. 전환하려면 먼저 위 SQL을 `SearchProvider` 뒤로 옮겨야 한다.
-- **측정(2026-12-09, M3 QA)**: 메시지 100만 건에서 p95 649ms, 가장 느린 검색어 "배포"(결과가 많음) 815ms. 목표 안이지만 여유가 작다(00 열린 질문).
+- **전환 기준**: 메시지가 1천만 건을 넘거나 p95가 1초를 넘으면 `MeilisearchProvider`로 바꾸고, Worker의 인덱싱 작업(`indexMessage`·`removeMessage` 호출)을 활성화한다. SQL은 이미 `SearchProvider`(postgres) 뒤에 있다.
+- **측정(2026-12-09, M4 QA, `SearchProvider` 적용 후)**: 메시지 1,000,014건, 검색어별 30회. 전체 p50 249ms · p95 647ms · 최대 790ms. 관련도순 "배포" p95 681ms(M3 815ms), "회의록" 관련도순 658ms · 최신순 399ms, "배포 일정" 423ms, "회의록 in:#general" 96ms, 드문 단어 31ms, 결과 없음 21ms. 화면에서 Enter → 첫 결과 카드 1,049ms(Vite 개발 서버 기준). M3(p95 649ms)보다 느려지지 않았다.
 
 ### 8.5 알림 (NOTI)
 ```
@@ -613,7 +635,7 @@ export interface StorageProvider {
 export interface MailProvider   { send(msg: { to: string; subject: string; text: string }): Promise<void>; close(): Promise<void>; }  // 일반 텍스트만 (M2 구현)
 export interface AuthProvider   { getAuthorizeUrl(state: string, pkce: string): string; exchangeCode(code: string, verifier: string): Promise<OidcProfile>; }
 export interface PushProvider   { readonly publicKey: string; send(sub: { endpoint: string; keys: { p256dh: string; auth: string } }, payload: WebPushPayload, opts?: { ttlSec?: number; urgency?: 'normal' | 'high' }): Promise<'ok' | 'gone' | 'failed'>; }  // 구현: webpush(VAPID), memory(테스트)
-export interface SearchProvider { /* §8.4 */ }
+export interface SearchProvider { /* §8.4 */ }  // 구현: postgres(pg_bigm, API의 DB 풀을 같이 씀)
 ```
 
 | 환경변수 | 개발 | 운영 (연결 예정) |
@@ -626,7 +648,9 @@ export interface SearchProvider { /* §8.4 */ }
 | `WEAVE_EMAIL_UNSUBSCRIBE_SECRET` | 개발용 값 | 32자 이상 필수, 개발용 값이면 기동하지 않는다 (NOTI-06) |
 | `WEAVE_PUSH_ALLOWED_HOSTS` | 비우면 브라우저 푸시 서비스 기본 목록 | 같음 (사내 푸시 게이트웨이를 쓰면 추가) |
 | `WEAVE_PUBLIC_API_URL` | `http://localhost:4000/api/v1` | API 외부 주소 (아바타 URL) |
-| `WEAVE_DESKTOP_UPDATE_FEED` | `http://localhost:8090` | 사내 배포 서버 |
+| `WEAVE_DESKTOP_UPDATE_FEED` | 비우면 업데이트 확인 안 함. 로컬 `--dir` 패키징은 `http://localhost:8090/` 자리표시 | 사내 배포 서버(https, 설치 파일 빌드 때 필수) (DESK-04) |
+| `WEAVE_WEB_ORIGIN` (데스크톱 셸) | `http://localhost:5173` | 웹 앱 origin(https, 설치 파일 빌드 때 필수) (DESK-01) |
+| `WEAVE_DESKTOP_START_URL`·`_AUTH_ORIGINS`·`_STORAGE_ORIGINS` | 비움 | 하위 경로 시작 주소 / SSO IdP·API origin / 파일 저장소 origin (https) |
 | `WEAVE_TRUST_PROXY` | `false` | 프록시 홉 수(예: `1`) 또는 프록시 IP·CIDR 목록. `true`(모두 신뢰)는 받지 않는다 |
 | `WEAVE_JWT_SECRET` | `.env.example`의 개발용 값 | 비밀 저장소 값. 운영에서 개발용 값(`change-me` 포함)이면 기동하지 않는다 |
 
@@ -671,6 +695,8 @@ apps/web/src
 | 알림 권한·푸시 (NOTI-04) | `features/notifications` | 첫 진입에 묻지 않고 사이드바 배너 [알림 켜기]에서만 묻는다. `focus` 프레임에 `clientType`·`notifyPermission`을 싣고, 권한이 바뀌면(창이 다시 보일 때 확인) 다시 보낸다. ephemeral `notification` → Notification API(지금 보는 대화방이면 띄우지 않음, 클릭 → `?m=`/`?thread=`). 권한이 granted면 서비스 워커 `{BASE_PATH}/sw.js`(범위 `{BASE_PATH}/`)로 Web Push를 구독하고, 로그아웃 때 해지한다. 서비스 워커는 `registration.scope`로 주소를 만들고 열린 창에 `postMessage`로 이동을 맡긴다 |
 | 방해금지 (NOTI-05) | `MeDto.dndUntil`(세션) + 사용자 맵의 `dndUntil` | 프리셋 끝 시각은 클라이언트가 내 시간대로 계산(`lib/notify.ts`, "내일까지" = 내일 오전 9시). 응답 `activeUntil`을 바로 반영, 다른 사람은 `user.updated`. 끝나는 순간 다시 그린다 |
 | 검색 (SRCH) | URL `/w/:wid/search?q=&tab=&sort=` + TanStack Query(무한 페이지) | 상태는 검색어 문자열 하나다. 필터 UI는 `parseSearchQuery`로 읽고 `formatSearchQuery`로 다시 쓴다(양방향). 최근 검색어는 `GET /search/recent`(지울 때 캐시에서 바로 뺀다) |
+| 포커스 관리 (MSG-01, UX-06) | `lib/restoreFocus.ts` `useRestoreFocus`, `lib/focusGuard.ts` `focusInOtherField` | 대화방·스레드를 열면 작성기에 포커스를 주되, 포커스가 이미 다른 입력란(검색창 등)이나 대화상자 안에 있으면 빼앗지 않는다(`focusInOtherField`). 앱 셸 대화상자는 닫히면서 언마운트되므로, 닫은 뒤 포커스가 `<body>`에 있을 때만 열기 전 요소로 되돌린다(`useRestoreFocus`, WCAG 2.4.3). M4 QA에서 추가(`tests/e2e/specs/m4-focus.spec.ts`) |
+| 데스크톱 연동 (DESK) | `platform/`(브리지 감지), `features/shell/DesktopIntegration.tsx`·`DesktopLinkOffer.tsx` | `window.weaveDesktop`이 있으면 알림·뱃지·방해금지 상태를 브리지로 보내고, 셸 명령(검색 포커스, 설정 열기, 딥링크, 업데이트 준비)을 받는다. 웹에서 메시지 링크로 처음 들어오면 "데스크톱 앱에서 열기"를 제안한다(06 §5.1 Banner) |
 
 > 📝 **보정 (2026-12-08, M1 구현)**: 메시지 목록은 TanStack Query 대신 **Zustand 스토어**에 둔다. 실시간 이벤트·낙관적 항목·페이지 병합을 한 곳(`stores/workspace.ts`의 `reduceEvent`)에서 멱등하게 처리하기 위해서다. TanStack Query는 워크스페이스 목록, bootstrap, 채널 브라우저처럼 이벤트로 바뀌지 않는 조회에만 쓴다. 가상 스크롤(MSG-09)과 IndexedDB 대기열(RT-05)은 M1 잔여 작업에서 구현했다(아래 보정).
 > 📝 **보정 (2026-12-08, MSG-09 처음 위치)**: 처음 위치(새 메시지 구분선 가운데·링크 메시지 가운데·맨 아래)는 행 높이를 재는 동안 바뀌므로, 매 프레임 측정값으로 목표 offset을 다시 계산해 3프레임 연속 그대로일 때 확정한다. 확정 전에는 스크롤로 과거·최신을 불러오지 않고 자동 읽음 처리도 하지 않는다. WebSocket 연결 시도에는 세대 번호를 두어 `stop()`→`start()` 사이의 오래된 시도가 소켓을 만들지 않는다(StrictMode 이중 effect에서 연결 2개가 남던 문제).
@@ -721,7 +747,7 @@ apps/web/src
 |---|---|
 | 메시지 전달 p95 ≤ 300ms | REST 처리(~50ms) → 커밋 → Redis PUBLISH → Gateway 필터 → 전송. DB 왕복을 최소화하고, 알림 계산은 Worker로 넘긴다 |
 | 채널 진입 p95 ≤ 500ms | `(channel_id, seq)` 인덱스, 50개 페이지, bootstrap 캐시, 이미 방문한 채널은 Query 캐시로 즉시 표시 |
-| 검색 p95 ≤ 1s (100만 건) | pg_bigm GIN 인덱스 + `workspace_id`, 채널 조건 + LIMIT, 3초 statement_timeout. 측정 p95 649ms(최악 "배포" 815ms, M3 QA). 넘으면 Meilisearch로 전환 |
+| 검색 p95 ≤ 1s (100만 건) | pg_bigm GIN 인덱스 + `workspace_id`, 채널 조건 + LIMIT, 3초 statement_timeout. 측정(M4 QA, 메시지 1,000,014건, 검색어별 30회): 전체 p50 249ms · p95 **647ms** · 최대 790ms, 관련도순 "배포" p95 681ms(M3 815ms). `SearchProvider`로 옮긴 뒤에도 느려지지 않았다. 넘으면 Meilisearch로 전환 |
 | 동시 접속 2,000명 | Gateway 2대(각 1만 연결 이상 처리 가능), 상태 없는 API 2대 이상 |
 | 재연결 시 유실 없음 | events 로그 + 커서 + Gateway의 구멍 감지·보충 + `/sync` + resync 폴백 |
 
@@ -738,7 +764,7 @@ apps/web/src
 | E2E | Playwright (브라우저 2개 동시) | 핵심 흐름: 가입 → 워크스페이스 → 채널 → 메시지 → 스레드 → 검색 → 알림 |
 | IME | Playwright + 조합 입력 이벤트 | 한글 조합 중 Enter (MSG-01) |
 | 부하 | k6 (WebSocket) | 2,000 연결, 초당 50 메시지에서 전달 지연 p95 측정 |
-| 데스크톱 | Playwright Electron | 알림 브리지, 딥링크, 트레이 |
+| 데스크톱 | Vitest + Playwright Electron | 단위(이동·권한·뱃지·메뉴·업데이트 주기·배포 검사), E2E 가짜 웹(`apps/desktop/e2e/desktop.spec.ts`)과 실제 개발 웹(`real-web.spec.ts`): 알림 브리지, 딥링크, 트레이, 단축키. 설치 파일·서명·실제 자동 업데이트·OS 뱃지 표시는 Windows/macOS 실기기 QA |
 
 ---
 
@@ -764,12 +790,12 @@ apps/web/src
 | R1 | 운영 인프라 (클라우드 / 온프레미스, 오케스트레이터) | 컨테이너 기반 | 실제 연결 시점 |
 | R2 | pg_bigm을 쓸 수 있는지 (관리형 DB인 경우) | 쓸 수 있음. 못 쓰면 pg_trgm + Meilisearch를 앞당김 | 2주차 |
 | R3 | 사내 IdP 종류 | ✅ **Microsoft Entra ID**로 결정(2026-12-08). 연결 전까지 더미 계정 로그인. OIDC 표준만 사용 | 연결 시점 |
-| R4 | 데스크톱 코드 서명 인증서 | 확보 예정 | 8주차 |
+| R4 | 데스크톱 코드 서명 인증서(Windows Authenticode, Apple 개발자·공증 계정)와 업데이트 피드 서버 | 미확보. 서명 없는 빌드는 자동 업데이트를 받지 못한다(`electron-builder.yml` `verifyUpdateCodeSignature`). `publisherName`은 실제 인증서 CN과 맞춰야 한다 | 사내 베타 전 (00 열린 질문) |
 | R5 | Web Push를 사내망에서 쓸 수 있는지 (외부 푸시 서비스 접근) | 쓸 수 있음. 막히면 데스크톱 알림에 의존 | 6주차 |
 | R6 | 대형 채널(500명 이상) `@channel` 알림 폭주 | Worker 배치 처리 | 부하 테스트 |
 
 ---
 
 ## 16. 다음 단계
-- M1·M2·M3 완료(진행 표는 00). 다음은 M4 데스크톱(DESK-01~06): §3.2 데스크톱 구조, `focus.clientType=desktop` 알림 우선순위(§8.5 4단계)를 실제 앱으로 확인한다.
-- 그다음 ADM(WS-04~06, ADM-01~04)에서 `member.deactivated`·`workspace.updated` 이벤트와 `/workspaces/{wid}/members` 계열 엔드포인트를 만든다.
+- M1~M4 완료(진행 표는 00). M4에서 데스크톱 셸(§3.2)과 `focus.clientType=desktop` 알림 우선순위(§8.5 4단계)를 Linux VM의 실제 Electron 앱으로 확인했다. 설치 파일·서명·자동 업데이트는 Windows/macOS 실기기 QA가 남았다(R4).
+- 다음은 ADM(WS-04~06, ADM-01~04)에서 `member.deactivated`·`workspace.updated` 이벤트와 `/workspaces/{wid}/members` 계열 엔드포인트를 만든다.
