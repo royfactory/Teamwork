@@ -13,6 +13,7 @@ export const DESKTOP_IPC = {
   setDndState: 'weave:desktop:set-dnd-state',
   getSettings: 'weave:desktop:get-settings',
   updateSettings: 'weave:desktop:update-settings',
+  setLanguage: 'weave:desktop:set-language',
   takeDeepLink: 'weave:desktop:take-deep-link',
   restartToUpdate: 'weave:desktop:restart-to-update',
   // main → 렌더러 (push)

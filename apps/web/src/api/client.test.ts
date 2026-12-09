@@ -17,7 +17,7 @@ const session = (token: string) => ({
     avatarUrl: null,
     statusEmoji: null,
     statusText: null,
-    locale: 'ko',
+    locale: 'ko' as const,
   },
 });
 

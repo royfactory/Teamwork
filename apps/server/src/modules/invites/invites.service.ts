@@ -32,6 +32,7 @@ import type { Config } from '../../config.js';
 import { can } from '../../common/permission/policy.js';
 import { PROVISIONAL } from '../../common/defaults/provisional.js';
 import { Publisher } from '../../realtime/publisher/publisher.js';
+import { emitDmReadOnlyChanged } from '../channels/channel.repo.js';
 import { ChannelsService } from '../channels/channels.service.js';
 import { toUserDto } from '../users/user.mapper.js';
 
@@ -413,6 +414,8 @@ export class InvitesService {
           .where(eq(workspaceInvites.id, f.invite.id));
 
       events.emit(w.id, 'member.joined', { kind: 'workspace' }, { user: toUserDto(u) });
+      // CH-06 나갔다 다시 들어온 사람과의 1:1 DM은 다시 쓸 수 있다
+      if (existing) await emitDmReadOnlyChanged(tx, events, w.id, u.id);
       const defaults = w.settings.defaultChannelIds ?? [];
       const joinable = defaults.length
         ? await tx

@@ -52,3 +52,11 @@ export {
   type LightboxProps,
 } from './messenger/Lightbox.js';
 export { SearchResultCard, type SearchResultCardProps } from './messenger/SearchResultCard.js';
+export {
+  focusableIn,
+  inertOthers,
+  NARROW_QUERY,
+  useMediaQuery,
+  useModalLayer,
+  type ModalLayerOptions,
+} from './hooks/useModalLayer.js';

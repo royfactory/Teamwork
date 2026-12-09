@@ -33,13 +33,12 @@ export function SearchResultCard({
   href,
   onNavigate,
 }: SearchResultCardProps) {
-  // 링크 이름은 "작성자 · 대화방 · 시각"만, 본문은 설명으로 (이름이 너무 길어지지 않게)
+  // 링크 이름은 화면 순서대로 "대화방 · 작성자 · 시각 · 본문 · 덧붙임". 보이는 글자가 같은 순서로 이름에 들어가야 한다(WCAG 2.5.3 Label in Name, UX-06 axe)
   const id = useId();
   return (
     <a
       href={href}
-      aria-labelledby={`${id}-author ${id}-channel ${id}-thread ${id}-time`}
-      aria-describedby={`${id}-body ${id}-extra`}
+      aria-labelledby={`${id}-channel ${id}-thread ${id}-author ${id}-time ${id}-body ${id}-extra`}
       onClick={(e) => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         onNavigate(e);
@@ -52,16 +51,17 @@ export function SearchResultCard({
           <span id={`${id}-channel`} className="font-semibold">
             {channel}
           </span>
+          {/* 부분 사이 공백: 이어 붙인 글자가 한 단어로 읽히지 않게 (보이는 글자 = 이름, WCAG 2.5.3) */}{' '}
           {threadLabel && (
             <span id={`${id}-thread`} className="rounded-sm border border-line px-1 text-fg-muted">
               {threadLabel}
             </span>
           )}
-        </span>
+        </span>{' '}
         <span className="mt-0.5 flex items-baseline gap-2">
           <span id={`${id}-author`} className="text-sm font-bold text-fg">
             {author}
-          </span>
+          </span>{' '}
           <time
             id={`${id}-time`}
             dateTime={dateTime}
@@ -70,10 +70,10 @@ export function SearchResultCard({
           >
             {time}
           </time>
-        </span>
+        </span>{' '}
         <span id={`${id}-body`} className="mt-0.5 block text-sm text-fg">
           {body}
-        </span>
+        </span>{' '}
         {extra && (
           <span id={`${id}-extra`} className="mt-1 block text-xs text-fg-muted">
             {extra}

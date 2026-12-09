@@ -27,7 +27,7 @@ import { CONNECTIONS, DB } from '../../common/infra/tokens.js';
 import { limitWrite } from '../../common/rate-limit/rate-limit.js';
 import { ZodPipe } from '../../common/validation/zod.pipe.js';
 import { Publisher } from '../../realtime/publisher/publisher.js';
-import { dmMemberMap, isDm, toChannelDto } from '../channels/channel.repo.js';
+import { dmMemberMap, dmReadOnlyReasons, isDm, toChannelDto } from '../channels/channel.repo.js';
 import { writeMessage } from '../messages/message.writer.js';
 import { unreadActivityCounts } from '../activity/activity.repo.js';
 import { myDrafts } from '../drafts/drafts.js';
@@ -183,6 +183,11 @@ export class WorkspacesController {
       wid,
       rows.filter((r) => isDm(r.c)).map((r) => r.c.id),
     );
+    const readOnly = await dmReadOnlyReasons(
+      this.db,
+      wid,
+      rows.map((r) => r.c),
+    );
 
     const everyone = await this.db
       .select({ u: users, status: workspaceMembers.status })
@@ -208,7 +213,7 @@ export class WorkspacesController {
       workspace: toWorkspaceDetailDto(w, actor.role),
       me: { userId: actor.userId, role: actor.role, manualAway: meRow?.presenceManual === 'away' },
       channels: rows.map((r) => ({
-        ...toChannelDto(r.c, dms.get(r.c.id) ?? null),
+        ...toChannelDto(r.c, dms.get(r.c.id) ?? null, readOnly.get(r.c.id) ?? null),
         lastUnreadSeq: r.c.lastUnreadSeq,
         lastReadSeq: r.lastReadSeq,
         hasUnread: r.c.lastUnreadSeq > r.lastReadSeq,

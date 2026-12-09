@@ -35,6 +35,7 @@ import { useMessageCtxValue } from './useMessageCtxValue';
 import { useSend } from './useSend';
 import { DropOverlay, useFileDrop } from '../files/FileDropZone';
 import { appUrl } from '../../lib/basePath';
+import { noteReadOnlyError, readOnlyNotice, readOnlyReasonOf } from '../../lib/readOnly';
 
 // 작성기(Tiptap·ProseMirror)는 따로 불러온다: 메시지 목록이 먼저 그려진다
 const ComposerBox = lazy(() => import('./ComposerBox').then((m) => ({ default: m.ComposerBox })));
@@ -137,7 +138,13 @@ function ChannelBody({
   const [deleting, setDeleting] = useState<MessageDto | null>(null);
   const [dialog, setDialog] = useState<'details' | 'addPeople' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const msgCtx = useMessageCtxValue(wid, { isMember, onError: setNotice });
+  // CH-06 읽기 전용 1:1 DM (서버 값, channel.updated로 실시간 반영)
+  const readOnly = readOnlyReasonOf(channel);
+  const msgCtx = useMessageCtxValue(wid, { isMember, onError: setNotice, readOnly: !!readOnly });
+  // 편집 중에 읽기 전용이 되면 편집을 닫는다 (저장해도 서버가 거절한다)
+  useEffect(() => {
+    if (readOnly) setEditing(null);
+  }, [readOnly]);
   const [info, setInfo] = useState<string | null>(null);
   // null: 목록이 처음 위치를 잡기 전(모름). 이때는 자동 읽음 처리도, 점프 버튼도 하지 않는다
   const [atBottom, setAtBottom] = useState<boolean | null>(null);
@@ -350,10 +357,11 @@ function ChannelBody({
         setEditing(null);
         composer.current?.commands.focus();
       } catch (e) {
+        noteReadOnlyError(wid, cid, e);
         setNotice(errorText(e));
       }
     },
-    [wid],
+    [wid, cid],
   );
   const editDone = useCallback(() => {
     setEditing(null);
@@ -390,7 +398,7 @@ function ChannelBody({
   const muted = !!side?.muted;
   const isAdmin = ws.me.role !== 'member';
   // FILE-01 대화방 화면 전체가 드롭 영역 (이 대화방 작성기로 올린다)
-  const drop = useFileDrop(wid, draftKey(cid, null), isMember && !archived);
+  const drop = useFileDrop(wid, draftKey(cid, null), isMember && !archived && !readOnly);
 
   const renderItem = (it: ListItem) => {
     switch (it.kind) {
@@ -476,7 +484,7 @@ function ChannelBody({
           {...drop.handlers}
         >
           <DropOverlay show={drop.dragging} />
-          <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
+          <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5 max-md:gap-2 max-md:px-3">
             <span className="text-fg-muted">
               {channel.type === 'private' ? (
                 <>
@@ -501,7 +509,7 @@ function ChannelBody({
               </h2>
               {channel.topic && <p className="truncate text-xs text-fg-muted">{channel.topic}</p>}
             </div>
-            <span className="text-xs text-fg-muted">
+            <span className="text-xs whitespace-nowrap text-fg-muted max-md:hidden">
               {t('channel.header.members', { count: channel.memberCount })}
             </span>
             {!isDm && (
@@ -511,7 +519,8 @@ function ChannelBody({
                 onClick={() => setDialog('details')}
                 aria-haspopup="dialog"
               >
-                <Info size={15} /> {t('channel.header.details')}
+                <Info size={15} aria-hidden />{' '}
+                <span className="max-md:sr-only">{t('channel.header.details')}</span>
               </Button>
             )}
             {isMember && (
@@ -627,10 +636,19 @@ function ChannelBody({
             </div>
           )}
 
-          <footer className="shrink-0 px-5 pb-4">
+          <footer className="shrink-0 px-5 pb-4 max-md:px-2 max-md:pb-2">
             {archived ? (
               <p className="rounded-lg border border-line bg-subtle p-3 text-sm text-fg-muted">
                 {t('channel.archived')}
+              </p>
+            ) : isMember && readOnly ? (
+              // CH-06 작성기 대신 안내. 상태가 바뀌면 낭독한다
+              <p
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-line bg-subtle p-3 text-sm text-fg-muted"
+              >
+                <Lock size={14} aria-hidden className="shrink-0" />
+                {readOnlyNotice(readOnly)}
               </p>
             ) : !isMember ? (
               <div className="flex items-center justify-between rounded-lg border border-line bg-subtle p-3">

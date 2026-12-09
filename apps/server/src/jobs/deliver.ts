@@ -129,7 +129,7 @@ async function queuePush(
   tx: Tx,
   events: EventBuffer,
   wid: string,
-  u: { id: string; locale: string },
+  u: { id: string; locale: string | null },
   payload: NotificationPayload,
 ) {
   const subs = await tx

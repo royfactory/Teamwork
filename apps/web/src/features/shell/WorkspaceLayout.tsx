@@ -1,8 +1,16 @@
 import type { ReadAllResponse } from '@weave/shared';
-import { Banner, Button, Spinner } from '@weave/ui';
-import { Info, RefreshCw, WifiOff } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Navigate, Outlet, useNavigate, useParams } from 'react-router';
+import {
+  Banner,
+  Button,
+  IconButton,
+  NARROW_QUERY,
+  Spinner,
+  useMediaQuery,
+  useModalLayer,
+} from '@weave/ui';
+import { Info, Menu as MenuIcon, RefreshCw, WifiOff } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import { api, setSession } from '../../api/client';
 import { t } from '../../i18n';
 import { pickChannel, pickWorkspace } from '../../lib/lastLocation';
@@ -105,6 +113,35 @@ export function WorkspaceLayout() {
   nav.current = { wid, navigate };
   // ADM-02/WS-06 내가 빠진 워크스페이스를 닫고 안내한다
   useWorkspaceExit();
+  // UX-04 768px 미만: 레일+사이드바는 왼쪽 드로어(오버레이)
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const [navOpen, setNavOpen] = useState(false);
+  const drawer = useRef<HTMLDivElement>(null);
+  // 대화방을 고르면(주소가 바뀌면) 닫는다. 이때는 새 화면(작성기)에 포커스를 두고 햄버거로 돌려주지 않는다
+  const navRestore = useRef(true);
+  const { pathname } = useLocation();
+  useEffect(() => {
+    navRestore.current = false;
+    setNavOpen(false);
+  }, [pathname]);
+  useEffect(() => {
+    if (!narrow) setNavOpen(false);
+  }, [narrow]);
+  // 드로어에서 대화상자(설정·채널 만들기 등)를 열면 드로어는 닫는다. 대화상자를 닫으면 햄버거로 돌아간다(useRestoreFocus)
+  useEffect(() => {
+    if (!dialog) return;
+    navRestore.current = false;
+    setNavOpen(false);
+  }, [dialog]);
+  const closeNav = useCallback(() => {
+    navRestore.current = true;
+    setNavOpen(false);
+  }, []);
+  useModalLayer(drawer, {
+    active: narrow && navOpen,
+    onEscape: closeNav,
+    restoreFocus: navRestore.current,
+  });
 
   useEffect(() => {
     // RT-05 다시 연결되면(또는 브라우저가 온라인이 되면) 전송 대기열을 순서대로 보낸다
@@ -233,7 +270,7 @@ export function WorkspaceLayout() {
   });
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-app flex-col">
       {/* RT-04 연결 상태: 06 §5.1 Banner offline 변형. 영역은 늘 두고 내용만 바꾼다(낭독) */}
       <div role="alert">
         {socket.status === 'displaced' && (
@@ -276,33 +313,69 @@ export function WorkspaceLayout() {
       <p role="status" className="sr-only">
         {status}
       </p>
-      <div className="flex h-10 shrink-0 items-center justify-center bg-rail px-3">
+      <div className="flex h-10 shrink-0 items-center justify-center gap-2 bg-rail px-3">
+        {narrow && (
+          <IconButton
+            tone="sidebar"
+            size={32}
+            label={t('shell.openNav')}
+            aria-haspopup="dialog"
+            aria-expanded={navOpen}
+            icon={<MenuIcon size={18} />}
+            onClick={() => {
+              navRestore.current = true;
+              setNavOpen(true);
+            }}
+          />
+        )}
         <SearchBar ref={searchRef} wid={wid} shortcut={SEARCH_SHORTCUT} />
       </div>
       <div className="flex min-h-0 flex-1">
-        <Rail
-          workspaces={workspaces.data}
-          activeId={wid}
-          onCreate={() => setDialog('workspace')}
-          onSettings={() => setDialog('settings')}
-          onLogout={logout}
-          onStatus={() => setDialog('status')}
-          onToggleAway={() => void setManualAway(wid, !ws.manualAway).catch(() => {})}
-          onDnd={() => setDialog('dnd')}
-          onResumeNotifications={() =>
-            void import('../notifications/dnd').then((m) => m.clearDnd()).catch(() => {})
-          }
-          onNotificationSettings={() => setDialog('notifySettings')}
-        />
-        <Sidebar
-          ws={ws}
-          onCreateChannel={() => setDialog('createChannel')}
-          onBrowse={() => setDialog('browse')}
-          onNewDm={() => setDialog('dm')}
-          onInvite={() => setDialog('invite')}
-          onAdmin={(tab) => navigate(`/w/${wid}/admin?tab=${tab}`)}
-          onLeave={() => setDialog('leave')}
-        />
+        {(!narrow || navOpen) && (
+          <div
+            ref={drawer}
+            className={narrow ? 'fixed top-0 left-0 z-30 flex h-app w-full' : 'contents'}
+            {...(narrow
+              ? {
+                  role: 'dialog',
+                  'aria-modal': true,
+                  'aria-label': t('shell.nav'),
+                  'data-modal-layer': '',
+                }
+              : {})}
+          >
+            {narrow && (
+              // 배경을 누르면 닫는다(키보드는 Esc·닫기 버튼)
+              <div aria-hidden className="absolute inset-0 bg-rail/60" onClick={closeNav} />
+            )}
+            <div className={narrow ? 'relative flex h-full shadow-lg' : 'contents'}>
+              <Rail
+                workspaces={workspaces.data}
+                activeId={wid}
+                onCreate={() => setDialog('workspace')}
+                onSettings={() => setDialog('settings')}
+                onLogout={logout}
+                onStatus={() => setDialog('status')}
+                onToggleAway={() => void setManualAway(wid, !ws.manualAway).catch(() => {})}
+                onDnd={() => setDialog('dnd')}
+                onResumeNotifications={() =>
+                  void import('../notifications/dnd').then((m) => m.clearDnd()).catch(() => {})
+                }
+                onNotificationSettings={() => setDialog('notifySettings')}
+              />
+              <Sidebar
+                ws={ws}
+                onCreateChannel={() => setDialog('createChannel')}
+                onBrowse={() => setDialog('browse')}
+                onNewDm={() => setDialog('dm')}
+                onInvite={() => setDialog('invite')}
+                onAdmin={(tab) => navigate(`/w/${wid}/admin?tab=${tab}`)}
+                onLeave={() => setDialog('leave')}
+                {...(narrow ? { onClose: closeNav } : {})}
+              />
+            </div>
+          </div>
+        )}
         <main aria-label={t('shell.main')} className="flex min-w-0 flex-1 flex-col bg-canvas">
           <Suspense fallback={<FullSpinner />}>
             <Outlet />

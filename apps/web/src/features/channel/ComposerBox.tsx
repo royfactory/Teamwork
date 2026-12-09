@@ -340,7 +340,7 @@ export function ComposerBox({
         )}
         {tooLong && (
           <span role="status" className="font-semibold text-fg-danger">
-            {t('composer.tooLong', { count: (length - LIMITS.messageMaxLength).toLocaleString() })}
+            {t('composer.tooLong', { count: length - LIMITS.messageMaxLength })}
           </span>
         )}
         {problem === 'tooComplex' && !tooLong && (

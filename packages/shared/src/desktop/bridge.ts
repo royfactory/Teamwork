@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { NotificationKind } from '../schemas/notifications.js';
+import { UserLocale } from '../schemas/users.js';
 import { WORKSPACE_SLUG } from '../schemas/workspaces.js';
 import { DESKTOP_DEEPLINK_SCHEME } from './ipc.js';
 
@@ -151,6 +152,19 @@ export const DesktopCommand = z.enum([
 ]);
 export type DesktopCommand = z.infer<typeof DesktopCommand>;
 
+// ── UX-07 셸 메뉴 언어 ───────────────────────────────────
+
+/** 셸 메뉴·트레이 언어. 웹 화면 언어와 같은 목록 (schemas/users.ts UserLocale) */
+export const DesktopLanguage = UserLocale;
+export type DesktopLanguage = z.infer<typeof DesktopLanguage>;
+
+/**
+ * setLanguage 인자. 웹이 지금 쓰는 화면 언어(브라우저 따르기면 해석한 결과 'ko' | 'en')를 시작할 때와 바뀔 때 보낸다.
+ * 셸은 메뉴·트레이를 그 언어로 다시 만든다. 받기 전에는 OS 언어를 따른다
+ */
+export const DesktopSetLanguageArgs = z.object({ language: DesktopLanguage }).strict();
+export type DesktopSetLanguageArgs = z.infer<typeof DesktopSetLanguageArgs>;
+
 // ── DESK-04 자동 업데이트 ─────────────────────────────────
 
 export const DesktopUpdateReady = z.object({ version: z.string().max(64) });
@@ -186,6 +200,8 @@ export interface WeaveDesktopBridge {
   setDndState(args: DesktopDndStateArgs): Promise<void>;
   getSettings(): Promise<DesktopSettings>;
   updateSettings(args: UpdateDesktopSettingsArgs): Promise<DesktopSettings>;
+  /** 셸 메뉴·트레이 언어 (UX-07). 이 함수가 없는 이전 셸이면 웹은 부르지 않는다(OS 언어 유지) */
+  setLanguage?(args: DesktopSetLanguageArgs): Promise<void>;
   /** "다시 시작하여 업데이트" 배너의 버튼 (DESK-04) */
   restartToUpdate(): Promise<void>;
   onNotificationClick(cb: (target: DesktopNotificationTarget) => void): DesktopUnsubscribe;

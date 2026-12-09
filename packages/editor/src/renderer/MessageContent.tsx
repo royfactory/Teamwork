@@ -260,5 +260,5 @@ export function MessageContent({
   resolve?: ContentResolver;
 }) {
   if (!doc) return <p className="whitespace-pre-wrap">{fallbackText ?? ''}</p>;
-  return <div className="break-words">{renderNodes(doc.content, { labels, resolve })}</div>;
+  return <div className="wrap-anywhere">{renderNodes(doc.content, { labels, resolve })}</div>;
 }

@@ -39,6 +39,7 @@ const bridge: WeaveDesktopBridge = {
   setDndState: (a) => ipcRenderer.invoke(DESKTOP_IPC.setDndState, a),
   getSettings: () => ipcRenderer.invoke(DESKTOP_IPC.getSettings),
   updateSettings: (a) => ipcRenderer.invoke(DESKTOP_IPC.updateSettings, a),
+  setLanguage: (a) => ipcRenderer.invoke(DESKTOP_IPC.setLanguage, a),
   restartToUpdate: () => ipcRenderer.invoke(DESKTOP_IPC.restartToUpdate),
   onNotificationClick: (cb) =>
     subscribe<DesktopNotificationTarget>(DESKTOP_IPC.onNotificationClick, cb),

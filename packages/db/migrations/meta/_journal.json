@@ -99,6 +99,13 @@
       "when": 1796797990893,
       "tag": "0013_adm_workspace_icon",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796809805462,
+      "tag": "0014_ux07_users_locale",
+      "breakpoints": true
     }
   ]
 }

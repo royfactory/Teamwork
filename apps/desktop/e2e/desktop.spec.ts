@@ -22,6 +22,9 @@ type Hooks = {
   openDeepLinkUrl(url: string): void;
   externalOpened(): string[];
   badge(): { mentionCount: number; text: string; dndActive: boolean };
+  language(): 'ko' | 'en' | null;
+  menuLabels(): string[];
+  trayTooltip(): string;
 };
 
 let web: Awaited<ReturnType<typeof startFixture>>;
@@ -82,6 +85,7 @@ test('DESK-01 브리지는 필요한 함수만 노출하고 Node·ipcRenderer는
       'restartToUpdate',
       'setBadge',
       'setDndState',
+      'setLanguage',
       'showNotification',
       'updateSettings',
       'version',
@@ -203,6 +207,42 @@ test('DESK-01 DESK-03 창을 닫으면 트레이에 남고, 다시 켜면 크기
     BrowserWindow.getAllWindows()[0]!.getBounds(),
   );
   expect({ width: b.width, height: b.height }).toEqual({ width: 1000, height: 640 });
+  await second.app.close();
+});
+
+test('UX-07 웹이 고른 언어로 메뉴·트레이를 다시 그리고, 다음 실행에도 그 언어로 시작한다', async () => {
+  const first = await launch();
+  // 시작은 OS 언어 (xvfb 기본 로캘)
+  expect(await hooks(first.app, (h) => h.language())).toBeNull();
+  await expect(
+    first.page.evaluate(() =>
+      window.weaveDesktop!.setLanguage!({ language: 'ja' as unknown as 'en' }),
+    ),
+  ).rejects.toThrow(/INVALID_ARGS/);
+  await first.page.evaluate(() => window.weaveDesktop!.setLanguage!({ language: 'en' }));
+  expect(await hooks(first.app, (h) => h.menuLabels())).toEqual(
+    process.platform === 'darwin'
+      ? ['Sae-A Weave', 'Edit', 'View', 'Window', 'Help']
+      : ['File', 'Edit', 'View', 'Window', 'Help'],
+  );
+  expect(await hooks(first.app, (h) => h.trayTooltip())).toBe('Sae-A Weave');
+  await first.page.evaluate(() => window.weaveDesktop!.setLanguage!({ language: 'ko' }));
+  expect((await hooks(first.app, (h) => h.menuLabels())).slice(1)).toEqual([
+    '편집',
+    '보기',
+    '창',
+    '도움말',
+  ]);
+  await first.page.evaluate(() => window.weaveDesktop!.setLanguage!({ language: 'en' }));
+  await first.app.close();
+
+  const second = await launch([], true);
+  expect(await hooks(second.app, (h) => h.language())).toBe('en');
+  expect((await hooks(second.app, (h) => h.menuLabels()))[1]).toBe('Edit');
+  // 언어는 셸 내부 값이라 getSettings에는 없다
+  expect(await second.page.evaluate(() => window.weaveDesktop!.getSettings())).not.toHaveProperty(
+    'language',
+  );
   await second.app.close();
 });
 

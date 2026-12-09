@@ -478,3 +478,55 @@ test('DESK-04 업데이트를 내려받았다는 신호가 오면 실제 웹에 
   ).toBeVisible();
   await expect(page.getByRole('button', { name: '다시 시작하여 업데이트' })).toBeVisible();
 });
+
+test('UX-07 실제 웹 설정에서 English를 고르면 셸 메뉴·트레이가 영어로 바뀌고(setLanguage), 한국어로 되돌리면 셸도 한국어로 돌아온다', async () => {
+  // alice는 다른 spec이 한국어 이름으로 찾으므로 따로 쓰는 계정 (끝나면 ko로 되돌린다)
+  const user = await apiLogin('yuna');
+  type LangHooks = { language(): string | null; menuLabels(): string[]; trayTooltip(): string };
+  // hooks()는 함수를 문자열로 넘기므로(클로저 불가) 매번 직접 쓴다
+  try {
+    await user.call('PATCH', '/me', { locale: 'ko' });
+    const page = await launch();
+    await uiLogin(page, 'yuna');
+    const koMenu = await hooks((h) => (h as unknown as LangHooks).menuLabels());
+    const koTray = await hooks((h) => (h as unknown as LangHooks).trayTooltip());
+    expect(koMenu.slice(1)).toEqual(['편집', '보기', '창', '도움말']);
+
+    // 실제 웹 설정 화면에서 언어를 English로
+    await page.getByRole('button', { name: '설정' }).click();
+    const dialog = page.getByRole('dialog', { name: '설정' });
+    await dialog.getByRole('tab', { name: '일반' }).click();
+    await dialog.getByRole('combobox', { name: '언어' }).selectOption('en');
+    await dialog.getByRole('button', { name: '저장' }).click();
+    await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({
+      timeout: 20_000,
+    });
+    // 웹 → 셸 setLanguage → 메뉴·트레이 다시 그림
+    await expect.poll(() => hooks((h) => (h as unknown as LangHooks).language())).toBe('en');
+    await expect
+      .poll(() => hooks((h) => (h as unknown as LangHooks).menuLabels()))
+      .toEqual(
+        process.platform === 'darwin'
+          ? ['Sae-A Weave', 'Edit', 'View', 'Window', 'Help']
+          : ['File', 'Edit', 'View', 'Window', 'Help'],
+      );
+    await expect
+      .poll(() => hooks((h) => (h as unknown as LangHooks).trayTooltip()))
+      .toBe('Sae-A Weave');
+
+    // 한국어로 되돌리기 (같은 설정 화면, 영어 이름)
+    await page.getByRole('button', { name: 'Settings' }).click();
+    const d2 = page.getByRole('dialog', { name: 'Settings' });
+    await d2.getByRole('tab', { name: 'General' }).click();
+    await d2.getByRole('combobox', { name: 'Language' }).selectOption('ko');
+    await d2.getByRole('button', { name: 'Save' }).click();
+    await expect(composer(page)).toBeVisible({ timeout: 20_000 });
+    await expect.poll(() => hooks((h) => (h as unknown as LangHooks).language())).toBe('ko');
+    await expect.poll(() => hooks((h) => (h as unknown as LangHooks).menuLabels())).toEqual(koMenu);
+    await expect.poll(() => hooks((h) => (h as unknown as LangHooks).trayTooltip())).toBe(koTray);
+    expect((await user.call('GET', '/me')).body.locale).toBe('ko');
+  } finally {
+    await user.call('PATCH', '/me', { locale: 'ko' });
+    await user.ctx.dispose();
+  }
+});

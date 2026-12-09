@@ -1,6 +1,7 @@
 import { docMentions, type MessageDto } from '@weave/shared';
 import { errorText, t } from '../../i18n';
 import { api, ApiError } from '../../api/client';
+import { noteReadOnlyError } from '../../lib/readOnly';
 import { outbox, type OutboxItem } from '../../lib/outbox';
 import { useSession } from '../../stores/session';
 import { useWorkspaces, type PendingMessage } from '../../stores/workspace';
@@ -63,6 +64,8 @@ async function deliver(i: OutboxItem): Promise<Result> {
       useWorkspaces.getState().setPendingStatus(i.wid, i.channelId, i.clientMsgId, 'failed');
       return 'network';
     }
+    // CH-06 읽기 전용 DM이면 작성기를 바로 안내로 바꾼다
+    noteReadOnlyError(i.wid, i.channelId, e);
     // 거절(4xx)은 자동으로 다시 보내지 않는다. @channel·@here 분당 한도(429)는 따로 안내
     const broadcast =
       e instanceof ApiError &&

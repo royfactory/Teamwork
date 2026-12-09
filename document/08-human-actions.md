@@ -1,6 +1,6 @@
 # 사람이 해야 할 일 (보류 목록)
 
-> 상태: **진행 중 (v0.2)** · 2026-12-09 작성 · 2026-12-09 ADM 점검 반영 · doc-steward가 단계마다 갱신
+> 상태: **진행 중 (v0.3)** · 2026-12-09 작성 · 2026-12-09 ADM 점검, UX 단계 점검 반영 · doc-steward가 단계마다 갱신
 
 여기 적힌 일은 사람이 결정하거나, 계정·기기·외부 자원을 준비해야 하는 일이다. 개발은 기다리지 않고 **잠정 기본값**으로 진행한다. 잠정 기본값으로 만든 부분은 나중에 바꿀 수 있게 설정이나 한 곳의 코드로 모아 둔다. 처리하면 이 표에서 "완료"로 옮기고 관련 문서를 `doc-sync`로 고친다.
 
@@ -22,7 +22,10 @@
 | D-DND | 트레이 "방해금지"를 켜는 시간 | **1시간**(켜져 있으면 끔) | 웹 `DesktopIntegration` 한 곳 | DESK-03 |
 | D-Q5 | 파일 크기 기본값 | **100MB**(워크스페이스 설정 1~1,024MB로 변경 가능). **잠정 기본값 적용됨·QA 확인**(기본 100, 1MB로 바꾸면 업로드 전 차단, `adm-ws05-settings.spec.ts`) (`fileMaxSizeMbDefault`) | 설정 기본값 | 03 §17 Q5, WS-05 |
 | D-SLUG | slug 변경 한도 | 이전 slug **최근 3개**를 30일 동안 보관(그동안 다른 워크스페이스가 못 씀), 변경은 워크스페이스당 **하루 5번**. 구현 중 결정 | `workspace.repo.ts` `SLUG_HISTORY_PER_WORKSPACE`, `SLUG_CHANGE_LIMIT` | WS-05, 05 `workspace_slug_history` |
-| D-SHARED | 공용 보안 헤더 정리: `frame-src` 옵션을 `packages/shared/src/security/headers.ts`로 옮기고 낡은 주석 2곳(헤더의 "PDF 미리보기는 새 창으로", bootstrap `inactiveUsers`의 "(비활성화됨)을 붙인다" — 나간 사람은 표식 없음)을 고친다 | **보류(권한 확인 대기)**: 웹 에이전트는 권한 설정 때문에 공용 파일을 고치지 못해 웹 스크립트(`withFrameSources`)가 `frame-src`를 덮어쓴다. 동작은 맞고 QA 통과 | 공용 파일 수정을 누가(메인·backend) 할지, 그 권한을 줄지 사용자 결정 | 04 §6.1, 00 §3.4 C4 |
+| D-SHARED | 공용 보안 헤더 정리: `frame-src` 옵션을 `packages/shared/src/security/headers.ts`로 옮기고 낡은 주석 2곳(헤더의 "PDF 미리보기는 새 창으로", bootstrap `inactiveUsers`의 "(비활성화됨)을 붙인다" — 나간 사람은 표식 없음)을 고친다 | **보류(권한 확인 대기, UX 단계 뒤에도 그대로)**: 웹 에이전트는 권한 설정 때문에 공용 파일을 고치지 못해 웹 스크립트(`withFrameSources`)가 `frame-src`를 덮어쓴다. 동작은 맞고 QA 통과(UX 단계 5180 점검에서도 CSP 위반 0건) | 공용 파일 수정을 누가(메인·backend) 할지, 그 권한을 줄지 사용자 결정 | 04 §6.1, 00 §3.4 C4 |
+| D-WS04 | WS-04 도메인 기반 자동 가입을 언제 만드나? | **Entra 연결 때로 미룸(결정됨)**(사내 IdP가 도메인·소속을 보장하므로 그때 함께 설계). MVP 11주차에는 만들지 않는다 | 03 WS-04 2개 조건은 미체크 유지 | 03 WS-04, 02 §5 |
+| D-MAIL-I18N | 메일 문구(초대 메일, NOTI-06 이메일 알림)를 영어로도 보낼까? | **한국어만**(UX-07 범위 밖, 아직 하지 않음). 화면·데스크톱 셸 메뉴·서비스 워커·Web Push 일반 문구는 ko/en. 영어로 보내려면 받는 사람의 `users.locale`(null이면 한국어)로 템플릿을 고르면 된다 | 서버 메일 템플릿(`jobs/mail.ts`·초대) | 03 §15 UX-07, NOTI-06 |
+| D-CH06 | 비활성화된 멤버와의 DM | **읽기 전용으로 구현**(03 CH-06 그대로). 1:1 DM만, 보내기·답글·리액션 추가·편집·첨부를 서버가 막고(403 `CONVERSATION_READ_ONLY`), 화면은 입력창 대신 안내를 보인다. 나간 멤버와의 1:1 DM도 같다(`peer_left`) | 서버 `channel.repo` `dmReadOnlyReasons()` 한 곳 | 03 CH-06 |
 
 ## 3. 외부 자원 요청 (사내 베타 전)
 
@@ -57,6 +60,16 @@ Linux VM에서는 확인할 수 없어 03에서 체크하지 않은 인수 조�
 |---|---|---|
 | T7 | 운영 주소에서 HTTPS/WSS만 쓰는지(http 접속은 https로), Refresh 쿠키에 `Secure`가 붙는지(개발은 `WEAVE_COOKIE_SECURE=false`), 운영 기동 검사(`config.ts`: https 아닌 주소·`Secure` 끔·`WEAVE_EXTRA_WEB_ORIGINS` 설정이면 기동 거부)가 실제 배포 설정에서 통과하는지 | ADM-04 "모든 통신은 HTTPS/WSS…" |
 | T8 | 운영 호스팅(nginx 또는 CloudFront 응답 헤더 정책)에 `security-headers.mjs --nginx`/`--json` 결과를 넣고 CSP·nosniff·HSTS가 붙는지, API 응답에 HSTS(운영 전용)가 붙는지, 브라우저 CSP 위반 0건인지 | ADM-04 "보안 헤더(CSP, HSTS, X-Content-Type-Options)" |
+
+### 4.2 화면 사람 확인 (UX, 안정화 11주차)
+
+UX 단계는 자동 검사(axe-core, Playwright 360·767·1280px)로 확인했다. 아래는 사람이 실제 기기·보조기술로 봐야 한다(03 §15 메모).
+
+| # | 확인할 것 | 관련 |
+|---|---|---|
+| T9 | 실제 모바일 기기: iOS Safari·Android Chrome에서 키보드가 올라올 때 작성기가 가려지지 않는지(`h-app`·`visualViewport`), 드로어·스레드 시트 열기·닫기, 가로·세로 전환 | UX-04, 06 §4.2 |
+| T10 | 실제 스크린리더 청취: NVDA(Windows)·VoiceOver(macOS·iOS)로 메시지 목록 새 메시지 낭독, 사이드바 안 읽음, 대화상자·드로어 포커스, 읽기 전용 DM 안내 | UX-06, 06 §8 |
+| T11 | 브라우저 200% 확대에서 가로 스크롤 없이 쓸 수 있는지(06 §8 마지막 항목) | UX-06 |
 
 ## 5. 완료
 

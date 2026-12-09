@@ -18,7 +18,7 @@
 ## 규칙
 - 컴포넌트는 `@weave/ui`를 먼저 찾아 쓴다. 없으면 `ui-component` 스킬로 `packages/ui`에 추가한다. 이 앱에서 범용 컴포넌트를 새로 만들지 않는다
 - 스타일은 Tailwind 시맨틱 토큰 클래스만 쓴다(`bg-canvas`, `text-fg-muted`). hex 값이나 primitive 색을 쓰지 않는다
-- 문자열은 `t('key')`로 쓰고 `i18n/locales/ko.json`에 추가한다
+- 문자열은 `t('key')`로 쓰고 `i18n/locales/ko.json`과 `en.json`에 **같은 키로** 추가한다(`locales.test.ts`가 키·자리표시자 불일치를 막는다). 수가 들어가면 복수형 키: 영어 `키_one`·`키_other`, 한국어 `키_other` 하나, 부를 때는 `t('키', { count })`
 - 메시지 본문은 `@weave/editor`의 렌더러로만 그린다. `dangerouslySetInnerHTML`은 쓰지 않는다
 - 입력창 Enter 처리 전에 `event.isComposing`을 확인한다 (MSG-01)
 - 메시지 목록은 TanStack Virtual로 가상화한다(`features/channel/MessageList.tsx`, MSG-09). 행 높이는 실측, 과거가 붙을 때는 화면 맨 위 **메시지 행**을 기준으로 위치를 유지한다(날짜 구분선·맨 위 안내 행은 기준으로 쓰지 않는다). 날짜 구분선 sticky 대신 맨 위 행 날짜를 띄운다. 목록은 `aria-live="off"`, 새 메시지 알림은 목록 밖 영역이 읽는다. 바꿀 때는 `MessageList.test.tsx`(1만 건, 위치 유지)를 함께 고친다
@@ -70,3 +70,11 @@
   - 인라인 `<script>`, `eval`, 외부 CDN을 쓰지 않는다(script-src `'self'`만). 새 외부 origin(이미지·연결)이 필요하면 공용 정책을 고친다
   - 운영 호스팅 설정: `node scripts/security-headers.mjs --nginx`(CloudFront면 `--json`). 운영(https) 모드는 `WEAVE_PUBLIC_API_URL`·`WEAVE_PUBLIC_GATEWAY_URL`·`WEAVE_S3_PUBLIC_ENDPOINT`가 없으면 실패한다. 예시: `deploy/nginx-security-headers.conf.example`(생성 결과, 손으로 고치지 않는다)
 - 5180 serve-proxied: HSTS·`upgrade-insecure-requests`는 HTTPS일 때만 붙인다 — `WEAVE_PROXIED_HTTPS=1`, 또는 `x-forwarded-proto: https`, 그것도 없으면 Host가 `WEAVE_EXTRA_WEB_ORIGINS`의 호스트일 때. 포트는 `WEAVE_PROXIED_PORT`(기본 5180). 쿠키 `Path=/api/…`를 기준 경로가 붙은 주소로 바꿔 준다
+
+## UX (11주차)
+- 좁은 화면(768px 미만, `NARROW_QUERY`): 레일+사이드바 드로어와 스레드 전체 화면 시트(06 §4.2). 오버레이는 `@weave/ui`의 `useModalLayer`를 쓴다(뒤 화면 `inert`, 포커스 가두기, IME 조합 중 Esc 무시, 닫으면 연 요소로 복귀). 직접 `inert`·포커스 트랩을 만들지 않는다
+- 앱 높이는 `h-app`(`var(--app-height, 100dvh)`, `visualViewport`로 갱신). `h-screen`·`100vh`를 쓰지 않는다(모바일 키보드에 작성기가 가려진다)
+- 줄바꿈: `body`는 `overflow-wrap: break-word`. `overflow-wrap: anywhere`는 메시지 본문(렌더러)·검색 하이라이트·작성기에만 쓴다. 탭 목록은 줄바꿈하지 않고 가로 스크롤
+- 화면 언어(UX-07): 기준은 서버 `MeDto.locale`(`lib/languageSync.ts`). 우선순위 서버 값 > 브라우저 언어, localStorage는 첫 화면 캐시. 설정 화면은 `PATCH /me { locale }`, 다른 기기는 `me.updated`. 데스크톱이면 `setDesktopLanguage`로 셸에 알린다. 서비스 워커는 `sw.js?lang=`(`push.ts`가 붙인다)
+- 아바타 이니셜은 `::before`(`data-initials`) + `aria-hidden`이다. 이니셜 글자를 DOM 텍스트로 넣지 않는다
+- 글꼴은 `public/fonts/pretendard`(직접 호스팅, OFL). CDN 글꼴을 추가하지 않는다(CSP `font-src 'self'`)

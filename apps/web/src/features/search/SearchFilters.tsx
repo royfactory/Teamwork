@@ -1,7 +1,7 @@
 import { isValidDate, type HasValue, type SearchMessagesResponse } from '@weave/shared';
 import { Button, Checkbox, Popover } from '@weave/ui';
 import { AlertTriangle, ChevronDown, X } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { t } from '../../i18n';
 import { displayName } from '../../lib/names';
 import { applyFilter, filtersOf, type FilterPatch } from '../../lib/searchFilters';
@@ -285,6 +285,7 @@ function DateFilter({
   onChange: (p: FilterPatch) => void;
 }) {
   const active = !!(after || before || on);
+  const hintId = useId();
   const [mode, setMode] = useState<'on' | 'range'>(on ? 'on' : 'range');
   const date = (v: string) => (v && isValidDate(v) ? v : null);
   const input =
@@ -336,8 +337,12 @@ function DateFilter({
           <>
             <label className="flex flex-col gap-1">
               <span className="font-semibold">{t('search.filter.after')}</span>
+              <span id={`${hintId}-after`} className="text-xs text-fg-muted">
+                {t('search.filter.afterHint')}
+              </span>
               <input
                 type="date"
+                aria-describedby={`${hintId}-after`}
                 value={after ?? ''}
                 onChange={(e) => onChange({ after: date(e.target.value), on: null })}
                 className={input}
@@ -345,8 +350,12 @@ function DateFilter({
             </label>
             <label className="flex flex-col gap-1">
               <span className="font-semibold">{t('search.filter.before')}</span>
+              <span id={`${hintId}-before`} className="text-xs text-fg-muted">
+                {t('search.filter.beforeHint')}
+              </span>
               <input
                 type="date"
+                aria-describedby={`${hintId}-before`}
                 value={before ?? ''}
                 onChange={(e) => onChange({ before: date(e.target.value), on: null })}
                 className={input}

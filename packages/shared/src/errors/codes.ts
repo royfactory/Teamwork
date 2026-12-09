@@ -18,6 +18,8 @@ export const ERROR_CODES = {
   CHANNEL_ARCHIVED: 409,
   /** #general은 보관·나가기·삭제할 수 없다 (WS-01) */
   GENERAL_CHANNEL_PROTECTED: 409,
+  /** CH-06 상대가 비활성화됐거나 나간 1:1 DM에 쓰기 (대화방은 보이므로 403). details.reason = ConversationReadOnlyReason */
+  CONVERSATION_READ_ONLY: 403,
   /** MSG-07 메시지 하나에 이모지 종류 50개까지 */
   REACTION_LIMIT_REACHED: 409,
   /** THR-01 답글에는 다시 스레드를 달 수 없다 (1단계만) */

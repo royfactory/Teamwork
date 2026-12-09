@@ -6,6 +6,7 @@ import type { Tx } from '../../common/db/tx.js';
 import { DomainError } from '../../common/errors/domain-error.js';
 import type { EventBuffer } from '../../realtime/publisher/publisher.js';
 import { syncMentions } from './mentions.js';
+import { assertConversationWritable } from '../channels/channel.repo.js';
 import { toFileDto } from '../files/file.repo.js';
 import { toMessageDto, type MessageRow } from './message.mapper.js';
 
@@ -111,9 +112,12 @@ export async function writeMessage(
         : {}),
     })
     .where(and(eq(channels.id, input.channelId), eq(channels.workspaceId, input.wid)))
-    .returning({ seq: channels.lastSeq, archivedAt: channels.archivedAt });
+    .returning({ seq: channels.lastSeq, archivedAt: channels.archivedAt, type: channels.type });
   if (!ch) throw new DomainError('NOT_FOUND');
   if (input.kind === 'user' && ch.archivedAt) throw new DomainError('CHANNEL_ARCHIVED');
+  // CH-06 보내기·답글·첨부는 모두 여기를 지난다 (채널 행 락을 잡은 뒤 판단)
+  if (input.kind === 'user')
+    await assertConversationWritable(tx, input.wid, { id: input.channelId, type: ch.type });
 
   const [row] = await tx
     .insert(messages)

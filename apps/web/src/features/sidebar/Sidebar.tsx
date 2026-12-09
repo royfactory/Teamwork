@@ -12,6 +12,7 @@ import {
   Plus,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { emojiChar } from '../../lib/emoji';
 import { draftKey, useWorkspaces } from '../../stores/workspace';
@@ -19,7 +20,7 @@ import { useDisplayPresence } from '../presence/ProfileCard';
 import { avatarSrc } from '../../lib/avatar';
 import { useMemo } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { t } from '../../i18n';
+import { LOCALE, t } from '../../i18n';
 import { conversationName } from '../../lib/names';
 import { useSidebarPrefs, type SidebarSort } from '../../stores/sidebarPrefs';
 import type { WorkspaceState } from '../../stores/workspace';
@@ -31,7 +32,7 @@ type Entry = { c: SidebarChannelDto; label: string };
 
 /** CH-08 정렬: 알파벳순(기본) 또는 최근 활동순(마지막 메시지 시각, 같으면 이름) */
 export function sortEntries(list: Entry[], sort: SidebarSort): Entry[] {
-  const byName = (a: Entry, b: Entry) => a.label.localeCompare(b.label, 'ko');
+  const byName = (a: Entry, b: Entry) => a.label.localeCompare(b.label, LOCALE);
   return [...list].sort(
     sort === 'recent'
       ? (a, b) => (b.c.lastMessageAt ?? '').localeCompare(a.c.lastMessageAt ?? '') || byName(a, b)
@@ -53,6 +54,7 @@ export function Sidebar({
   onInvite,
   onAdmin,
   onLeave,
+  onClose,
 }: {
   ws: WorkspaceState;
   onCreateChannel: () => void;
@@ -63,6 +65,8 @@ export function Sidebar({
   onAdmin: (tab: 'members' | 'settings') => void;
   /** WS-06 워크스페이스 나가기 (확인 대화상자) */
   onLeave: () => void;
+  /** UX-04 좁은 화면 드로어로 열렸을 때만: 닫기 버튼 */
+  onClose?: () => void;
 }) {
   const { pathname } = useLocation();
   const hasDraft = (cid: string) => !!ws.drafts[draftKey(cid, null)];
@@ -165,6 +169,14 @@ export function Sidebar({
           icon={<MessageSquarePlus size={18} />}
           onClick={onNewDm}
         />
+        {onClose && (
+          <IconButton
+            label={t('shell.closeNav')}
+            tone="sidebar"
+            icon={<X size={18} />}
+            onClick={onClose}
+          />
+        )}
       </header>
       <div className="flex-1 overflow-y-auto px-2 py-3">
         <NotifyBanner />

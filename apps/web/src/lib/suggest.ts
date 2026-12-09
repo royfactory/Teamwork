@@ -1,5 +1,6 @@
 import type { SuggestItem } from '@weave/editor';
 import { avatarSrc } from './avatar';
+import { LOCALE } from '../i18n';
 import type { SidebarChannelDto, UserDto } from '@weave/shared';
 
 // MSG-03 / MSG-04 자동완성 항목 계산 (06 §5.2 Autocomplete, 최대 8개)
@@ -36,7 +37,7 @@ export function suggestUsers(query: string, o: UserSuggestOpts): SuggestItem[] {
       (a, b) =>
         Number(b.member) - Number(a.member) ||
         b.s - a.s ||
-        (a.u.displayName ?? a.u.name).localeCompare(b.u.displayName ?? b.u.name, 'ko'),
+        (a.u.displayName ?? a.u.name).localeCompare(b.u.displayName ?? b.u.name, LOCALE),
     );
   const items: SuggestItem[] = ranked.map(({ u, member }) => {
     const label = u.displayName ?? u.name;
@@ -73,7 +74,7 @@ export function suggestChannels(query: string, channels: SidebarChannelDto[]): S
     .filter((c) => (c.type === 'public' || c.type === 'private') && c.name)
     .map((c) => ({ c, s: score(c.name!, q) }))
     .filter((x) => x.s > 0)
-    .sort((a, b) => b.s - a.s || a.c.name!.localeCompare(b.c.name!, 'ko'))
+    .sort((a, b) => b.s - a.s || a.c.name!.localeCompare(b.c.name!, LOCALE))
     .slice(0, 8)
     .map(({ c }) => ({
       id: c.id,

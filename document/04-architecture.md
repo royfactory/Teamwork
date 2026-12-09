@@ -1,7 +1,7 @@
 # 시스템 아키텍처 및 API 설계 (MVP)
 
 > 기준 문서: [02-mvp-scope.md](./02-mvp-scope.md), [03-requirements.md](./03-requirements.md)
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, M4 데스크톱 보안 검토·QA 점검, ADM 점검) · 상태: **초안 (v0.5)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, M4 데스크톱 보안 검토·QA 점검, ADM 점검, UX 단계 점검) · 상태: **초안 (v0.6)**
 > 상세 테이블 정의는 `05-erd.md`에서 다룬다. 이 문서에는 아키텍처를 이해하는 데 필요한 정도만 적는다.
 
 ---
@@ -97,6 +97,7 @@
 - Electron 셸은 **서버에 호스팅된 웹 앱 URL을 로드**한다. 웹을 배포하면 데스크톱에도 바로 반영되고, 셸 자체는 가끔만 업데이트하면 된다(DESK-04).
 - 데스크톱 전용 기능(OS 알림, 뱃지, 트레이, 딥링크, 자동 실행)은 `preload`의 `window.weaveDesktop` 브리지로만 노출한다.
 - 웹 앱은 `window.weaveDesktop`이 있는지 보고 데스크톱 모드인지 판단한다. 데스크톱 모드면 Web Push 대신 브리지로 알림을 띄운다.
+- 셸 메뉴 언어(UX-07, 2026-12-09): 브리지 `setLanguage({ language: 'ko' | 'en' })`(IPC `weave:desktop:set-language`, `DesktopSetLanguageArgs`). 웹이 지금 화면 언어(브라우저 따르기면 해석한 결과)를 시작할 때와 바뀔 때 보내고, 셸은 메뉴·트레이를 그 언어로 다시 만든다. 받기 전과 이 함수가 없는 이전 셸은 OS 언어를 따른다(그래서 브리지 타입에서 선택 멤버). main은 다른 브리지 IPC와 같이 보낸 프레임(웹 앱 최상위)과 인자(Zod)를 확인하고, 앱 메뉴·트레이 메뉴·트레이 툴팁·Windows 뱃지 설명·설정 오류 대화상자를 그 언어로 다시 그린다. 마지막 값은 기기별 `userData/settings.json`의 `language`에 저장해 다음 실행부터 처음부터 그 언어로 그린다(`getSettings`에는 싣지 않는다). OS 알림 제목·본문은 웹이 자기 언어로 만든다. 웹은 앱 시작 때와 언어가 바뀔 때 `lib/languageSync.ts`에서 부른다. 실제 웹 → 셸 E2E(`apps/desktop/e2e/real-web.spec.ts` "UX-07 …setLanguage…") 통과(2026-12-09)
 - 트레이 "방해금지" 토글(`toggle-dnd` 명령, 2026-12-09 구현 중 결정): 웹이 받아 꺼져 있으면 수동 방해금지 1시간(`PUT /me/dnd`), 켜져 있으면 해제(`DELETE /me/dnd`, 스케줄은 그대로)한다. 방해금지 상태의 진실은 서버이고, 트레이 체크 표시는 웹이 `setDndState`로 알린다 (03 DESK-03).
 - 보안: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. 허용 origin이 아닌 페이지로 이동하면 막고 외부 브라우저로 연다.
 - 보안 세부 (2026-12-09 보안 검토):
@@ -212,6 +213,7 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 | 멱등성 | 메시지 생성은 `clientMsgId`, 그 밖의 생성 API는 `Idempotency-Key` 헤더(선택) |
 | 에러 형식 | `{ "error": { "code": "CHANNEL_NOT_FOUND", "message": "...", "details": {} } }` |
 | 권한 없음 | 리소스가 있는지 숨겨야 하는 경우 `404` (ADM-03) |
+| 읽기 전용 DM (CH-06) | 상대가 비활성화됐거나 나간 1:1 DM에 보내기·답글·편집·리액션 추가·첨부 → `403 CONVERSATION_READ_ONLY`, `details.reason` = `peer_deactivated` \| `peer_left`. 대화방은 보이므로 404가 아니다. 읽기·내 메시지 삭제·리액션 취소는 된다 |
 | Rate limit | `429` + `Retry-After` 헤더. 사용자별: 메시지 전송·편집 초당 5건, 채널 생성 분당 20, DM 열기·멤버 추가 분당 30, 워크스페이스 생성 시간당 5, `PATCH /me` 분당 20, WS 티켓 분당 30, `GET /sync` 분당 120. IP별: 로그인 분당 30. 클라이언트 IP는 `WEAVE_TRUST_PROXY`로 지정한 프록시의 `X-Forwarded-For`만 믿는다(기본: 믿지 않음) |
 | 이벤트 커서 | 변경 API의 응답 헤더 `X-Event-Seq`. 클라이언트가 자기 변경을 중복 적용하지 않게 한다 |
 | 보안 헤더 (ADM-04) | API: helmet(CSP `default-src 'none'`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, 운영 HSTS) + JSON 응답 `Cache-Control: no-store`. 웹 문서: `packages/shared/src/security/headers.ts`의 `webSecurityHeaders()`(CSP, HSTS, nosniff, Referrer-Policy, Permissions-Policy, COOP) 한 곳에서 만들고 serve-proxied·`vite preview`·운영 호스팅이 같은 값을 쓴다(`apps/web/scripts/security-headers.mjs`: 환경 → 옵션, `--nginx`/`--json` 출력, 운영 https 모드는 API·게이트웨이·스토리지 주소가 없으면 실패. 예시 `apps/web/deploy/nginx-security-headers.conf.example`). `frame-src`는 FILE-03 PDF 미리보기 iframe을 위해 스토리지 origin만(개발 VM은 같은 origin의 중계 경로 `{기준 경로}s3/`만) 연다 — `'self'`는 열지 않는다. 📝 보정(2026-12-09 보안 검토): 처음 정책은 `frame-src 'none'`이라 PDF 미리보기를 막았다. 지금은 웹 스크립트(`withFrameSources`)가 이 지시어를 바꾸며, 공유 정책(`frameSources` 옵션)으로 옮기고 낡은 주석("PDF는 새 창으로")을 고치는 일이 남았다(공용 파일 수정 권한 확인 대기, 00 §3.4 C4, 08 D-SHARED). vite dev(5173)는 Fast Refresh 인라인 스크립트 때문에 CSP를 붙이지 않는다 |
@@ -234,7 +236,7 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 | GET | `/auth/sso/{provider}/start` · `/callback` | SSO(OIDC) | AUTH-04 |
 | GET · DELETE | `/me/sessions` · `/me/sessions/{id}` | 세션 목록, 개별 종료 | AUTH-05 |
 | POST | `/me/sessions/revoke-others` | 현재 기기를 뺀 모든 세션 종료("다른 모든 기기에서 로그아웃") | AUTH-05 |
-| GET · PATCH | `/me` | 내 프로필 | AUTH-06 |
+| GET · PATCH | `/me` | 내 프로필 `MeDto`(= `UserDto` + `locale`). `UpdateMeBody { name?, displayName?, title?, timezone?, locale?: 'ko'\|'en'\|null }` — `locale`은 UX-07 화면 언어(`null` = 브라우저 언어를 따른다, 기본 `'ko'`)이고 본인 전용이다(`UserDto`·bootstrap `users`·멤버 목록에 없다). 프로필 필드가 있으면 `user.updated`(워크스페이스 전체), `locale` 값이 바뀌면 `me.updated`(본인). `locale`만 바꾸면 `user.updated`는 내지 않는다. 로그인·refresh 응답의 `user`도 `MeDto` | AUTH-06, UX-07 |
 | POST | `/me/avatar` · `/me/avatar/complete` | 아바타 업로드 준비 `{ size ≤5MB, mime: JPG/PNG/GIF/WebP }` → `{ uploadId, upload }` / 완료 `{ uploadId }` → `MeDto`. Worker가 정사각형 32/72/192px(EXIF 제거)를 만들고 `user.updated`(`avatarUrls`) | AUTH-06 |
 | DELETE | `/me/avatar` | 아바타 지우기 → `MeDto` + `user.updated` | AUTH-06 |
 | GET | `/avatars/{uid}/{version}/{32\|72\|192}.webp?exp=&sig=` | 아바타 이미지 (로그인 불필요, HMAC 서명 = uid·버전·크기·만료, 현재 버전만, 만료까지 캐시, IP당 분당 600번). `UserDto.avatarUrls`가 이 URL이다 | AUTH-06 |
@@ -283,7 +285,7 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 |---|---|---|---|
 | GET | `/channels/{cid}/messages?before=&after=&around=&limit=` | 루트 메시지 목록 | MSG-09 |
 | POST | `/channels/{cid}/messages` | 전송 `{ clientMsgId, contentJson, threadRootId?, alsoSendToChannel?, fileIds?(≤10, M3) }`. 붙일 수 없는 파일(남의 것·업로드 전·실패·이미 붙음)은 409 `FILE_NOT_ATTACHABLE`. 파일만 보낼 때는 빈 문단 하나를 보낸다. 답글에 답글은 400 `THREAD_NESTING_NOT_ALLOWED`, `alsoSendToChannel`은 `threadRootId`가 있을 때만. 보낸 대화방·스레드의 임시 저장은 지운다 | MSG-01, THR-01, 03 |
-| PATCH | `/messages/{mid}` | 편집 | MSG-05 |
+| PATCH | `/messages/{mid}` | 편집. 읽기 전용 1:1 DM이면 403 `CONVERSATION_READ_ONLY` (전송·리액션 추가도 같다, §6.1) | MSG-05, CH-06 |
 | DELETE | `/messages/{mid}` | 삭제 | MSG-06 |
 | GET | `/messages/{mid}` | 단건 조회(링크 공유, 권한 검사) | MSG-11 |
 | GET | `/messages/{mid}/replies?after=&before=&limit=` | 스레드 답글 → `ListRepliesResponse { root, replies, hasMoreBefore, hasMoreAfter, follow }`. 기본은 처음부터 50개 | THR-01 |
@@ -334,7 +336,7 @@ GET /api/v1/workspaces/{wid}/bootstrap
   "channels": [
     { "id": "...", "type": "public", "name": "general", "lastSeq": 1042,
       "lastReadSeq": 1040, "mentionCount": 1, "muted": false, "notify": "mentions",
-      "dmUserIds": null }
+      "dmUserIds": null, "readOnlyReason": null }   // CH-06 1:1 DM 상대가 비활성화·나감이면 "peer_deactivated" | "peer_left" (ChannelDto 공통 필드, GET /channels/{cid}·검색 결과에도)
   ],
   "users": [ /* 사이드바·DM에 필요한 최소 프로필 + 상태 메시지(statusEmoji/Text/ExpiresAt) */ ],
   "inactiveUsers": [ { "user": { "id", "name", "displayName", "avatarUrl", "avatarUrls" }, "status": "deactivated" } ],  // ADM: 비활성화·나간 멤버. 이름 표시 전용(비활성화된 사람만 "(비활성화됨)", 나간 사람은 표식 없음) 최소 필드(InactiveUserDto, 이메일·직함·상태 없음). 멘션 자동완성·DM 대상에는 넣지 않는다
@@ -403,7 +405,7 @@ Client                      API                         Gateway                 
 | `message.deleted` | 대화방 멤버 | `message, hard` (`hard=false`면 답글이 있어 placeholder로 남는다) | MSG-06 |
 | `reaction.added` / `reaction.removed` | 대화방 멤버 | `messageId, channelId, threadRootId, emoji, userId, count`(이 이모지의 권위 있는 총 개수) | MSG-07 |
 | `thread.updated` | 대화방 멤버 | `rootId, channelId, replyCount, replyParticipantIds(≤5), lastReplyAt, lastReplySeq` | THR-02 |
-| `channel.created` / `channel.updated` / `channel.archived` / `channel.unarchived` | 공개 채널이면 워크스페이스 전체, 비공개면 멤버 | 채널 메타 | CH-01, 02, 05 |
+| `channel.created` / `channel.updated` / `channel.archived` / `channel.unarchived` | 공개 채널이면 워크스페이스 전체, 비공개면 멤버 | 채널 메타. `channel.updated`는 1:1 DM 상대가 비활성화·재활성화·나가기·재가입할 때도 그 DM 멤버에게 간다(`channel.readOnlyReason`이 바뀜, 상태를 바꾼 트랜잭션에서 기록) | CH-01, 02, 05, CH-06 |
 | `channel.member_joined` / `channel.member_left` | 대화방 멤버 + 해당 사용자 | `channel, userIds` | CH-04 |
 | `read_state.updated` | **본인의 다른 기기** | `channelId, lastReadSeq, mentionCount` (권위 있는 값. "안 읽음으로 표시"로 뒤로 갈 수 있다). M2: Worker가 멘션을 `mention_inbox`에 넣거나 스레드 읽음으로 지울 때도 이 이벤트로 멘션 수를 알린다 | NOTI-01, MSG-03 |
 | `channel.prefs_updated` | 본인 | `channelId, muted, notify` | CH-08 |
@@ -412,6 +414,7 @@ Client                      API                         Gateway                 
 | `activity.created` | 본인 | `activity, unreadCount`. 리액션 묶음이 갱신되면 같은 `activity.id`로 다시 온다(덮어쓴다) | NOTI-02 |
 | `activity.read` | 본인 | `ids \| null(전부), unreadCount` (권위 있는 값) | NOTI-02 |
 | `draft.updated` | 본인 | `channelId, threadRootId, draft \| null` | MSG-10 |
+| `me.updated` | 본인 (활성 멤버인 워크스페이스마다 하나씩, 값은 같다) | `locale: 'ko' \| 'en' \| null` (UX-07 본인 전용 설정. 받은 값으로 덮어쓴다) | UX-07 |
 | `user.updated` | 워크스페이스 전체 | `user` (프로필, 상태 메시지 `statusEmoji/Text/ExpiresAt`. 만료로 지워질 때도. M3: `avatarUrls`, 방해금지 `dndUntil`의 시작·끝) | AUTH-06, PRES-03, NOTI-05 |
 | `member.joined` | 워크스페이스 전체 | `user` (초대 수락으로 새 멤버) | WS-03 |
 | `member.deactivated` | 워크스페이스 전체 (대상 본인 포함) | `userId`. Gateway는 대상 사용자의 연결에 이 이벤트까지 보낸 뒤 그 워크스페이스 구독을 뺀다(연결은 유지, 이 이벤트가 본인에게는 "워크스페이스에서 빠짐" 신호). 웹은 사용자를 "(비활성화됨)"으로 표시하고 멘션 자동완성·DM 대상에서 뺀다(시스템 메시지 문장에는 표식 없이 이름만). `member.left`로 나간 사람은 대상에서만 빼고 표식은 붙이지 않는다(WS-06) | ADM-02 |
@@ -420,7 +423,7 @@ Client                      API                         Gateway                 
 | `member.left` | 워크스페이스 전체 (나간 본인 포함) | `userId`. Gateway는 나간 사람의 연결에서 그 워크스페이스 구독을 뺀다 | WS-06 |
 | `workspace.updated` | 워크스페이스 전체 | `workspace: WorkspaceInfoDto` (이름, slug, 아이콘, `ownerId`, `settings`) | WS-05, ADM-01 |
 | ~~`notification`~~ | – | **기록 이벤트가 아니다.** ephemeral `notification`(§7.2)으로 한 연결에만 보낸다 | NOTI-04 |
-| `session.revoked` | 해당 세션 | 이 이벤트를 받으면 연결 종료 (ADM-02는 `deactivationRevokesSessions`를 켤 때만) | AUTH-05, ADM-02 |
+| `session.revoked` | 해당 세션 | Gateway가 그 세션의 연결을 닫는다(4001). **기록하지 않는 개인 신호**라 `events`·`EVENT_PAYLOADS`(27종)에 없고 클라이언트에 이벤트 프레임으로 가지 않는다(`publisher.signalUser`). ADM-02 비활성화로는 `deactivationRevokesSessions`를 켜거나 활성 워크스페이스가 하나도 남지 않을 때만 | AUTH-05, ADM-02 |
 
 > 📝 **보정 (M3 계약)**: 파일 처리 결과는 새 `file.updated` 대신 `message.updated`로 알린다. 첨부는 메시지의 일부이고 대화방 멤버 전원이 같은 화면(메시지 카드)을 고쳐야 하므로 같은 이벤트·같은 audience가 맞다. 아직 메시지에 붙지 않은 파일은 올린 사람만 관심이 있으므로 `complete` 응답과 `GET /files/{fid}`로 충분하다.
 > 알림(`notification`)은 기록하지 않는 ephemeral로 바꿨다. 기록 이벤트는 그 사용자의 모든 연결에 가고 재연결하면 다시 오는데, 알림은 한 곳에만 한 번 띄워야 하고 오래된 알림을 다시 띄우면 안 된다(NOTI-04, NOTI-05).
@@ -462,6 +465,7 @@ API 트랜잭션
 5. 메시지 목록 캐시는 `channel_seq` 기준으로 병합한다. 같은 `id`는 덮어쓰고, 비어 있는 구간은 화면에 다시 보일 때 불러온다.
 6. 끊긴 사이 빠진 워크스페이스(ADM-02 비활성화·WS-06 나가기): Gateway는 지금 멤버인 워크스페이스만 구독하므로 그 `member.deactivated`/`member.left`를 다시 보내지 않는다. 웹은 `ready.cursors`에 없는 **불러온** 워크스페이스마다 bootstrap을 다시 받아 확인하고, 404·403이면 빠진 것으로 처리한다(레일에서 빼고, 보고 있었으면 다른 워크스페이스로 옮기고 안내, 그 wid의 쿼리·전송 대기열·파일 URL 캐시를 버림). 새로고침 뒤 bootstrap이 404·403이어도 일반 오류 화면 대신 같은 처리를 한다.
    - 📝 보정(2026-12-09, 웹 보안 검토): 계약 변경 없이 클라이언트에서 메운다(`socket.ts` `onMissingWorkspaces`, `features/shell/useWorkspaceExit.ts`).
+7. 본인 설정(`me.updated`, UX-07 `locale`): 개인 이벤트라 워크스페이스 스트림에 기록되므로(05 §3.7) 끊긴 사이 다른 기기에서 언어를 바꿨어도 재연결 재전송·`/sync`로 받는다. 활성 워크스페이스마다 하나씩 같은 값이 오므로 웹(`lib/languageSync.ts` `applyServerLocale`)은 값이 바뀐 첫 번째만 반영하고, 해석한 언어가 화면 언어와 다를 때만 다시 불러온다. 로그인·refresh 응답의 `user.locale`도 같은 처리를 거친다.
 
 ### 7.6 낙관적 전송 흐름 (MSG-01, RT-05)
 ```
@@ -715,6 +719,8 @@ apps/web/src
 | 방해금지 (NOTI-05) | `MeDto.dndUntil`(세션) + 사용자 맵의 `dndUntil` | 프리셋 끝 시각은 클라이언트가 내 시간대로 계산(`lib/notify.ts`, "내일까지" = 내일 오전 9시). 응답 `activeUntil`을 바로 반영, 다른 사람은 `user.updated`. 끝나는 순간 다시 그린다 |
 | 검색 (SRCH) | URL `/w/:wid/search?q=&tab=&sort=` + TanStack Query(무한 페이지) | 상태는 검색어 문자열 하나다. 필터 UI는 `parseSearchQuery`로 읽고 `formatSearchQuery`로 다시 쓴다(양방향). 최근 검색어는 `GET /search/recent`(지울 때 캐시에서 바로 뺀다) |
 | 포커스 관리 (MSG-01, UX-06) | `lib/restoreFocus.ts` `useRestoreFocus`, `lib/focusGuard.ts` `focusInOtherField` | 대화방·스레드를 열면 작성기에 포커스를 주되, 포커스가 이미 다른 입력란(검색창 등)이나 대화상자 안에 있으면 빼앗지 않는다(`focusInOtherField`). 앱 셸 대화상자는 닫히면서 언마운트되므로, 닫은 뒤 포커스가 `<body>`에 있을 때만 열기 전 요소로 되돌린다(`useRestoreFocus`, WCAG 2.4.3). M4 QA에서 추가(`tests/e2e/specs/m4-focus.spec.ts`) |
+| 화면 언어 (UX-07) | 서버 `MeDto.locale`(진실) + localStorage 캐시 | 우선순위는 **서버 값 > 브라우저 언어**. 서버 값이 null이면 브라우저 언어(`navigator.languages`), localStorage는 서버 응답 전 첫 화면만 그 언어로 그리는 캐시다. 설정 화면은 `PATCH /me { locale }`, 다른 기기는 `me.updated`(§7.5 7번). 바뀌면 다시 불러온다. 데스크톱이면 해석한 언어를 `setLanguage`로 셸에 알린다(§3.2). 서비스 워커는 등록 주소 `sw.js?lang=`로 일반 알림 문구 언어를 안다 |
+| 좁은 화면 (UX-04) | `packages/ui` `useMediaQuery(NARROW_QUERY)` + `useModalLayer` | 768px 미만에서 레일+사이드바 드로어, 스레드 전체 화면 시트. 오버레이는 `useModalLayer`(뒤 화면 `inert`, 포커스 가두기, 닫으면 연 요소로 포커스 복귀), 앱 높이는 `h-app`(`dvh` + `visualViewport`) (06 §4.2) |
 | 데스크톱 연동 (DESK) | `platform/`(브리지 감지), `features/shell/DesktopIntegration.tsx`·`DesktopLinkOffer.tsx` | `window.weaveDesktop`이 있으면 알림·뱃지·방해금지 상태를 브리지로 보내고, 셸 명령(검색 포커스, 설정 열기, 딥링크, 업데이트 준비)을 받는다. 웹에서 메시지 링크로 처음 들어오면 "데스크톱 앱에서 열기"를 제안한다(06 §5.1 Banner) |
 
 > 📝 **보정 (2026-12-08, M1 구현)**: 메시지 목록은 TanStack Query 대신 **Zustand 스토어**에 둔다. 실시간 이벤트·낙관적 항목·페이지 병합을 한 곳(`stores/workspace.ts`의 `reduceEvent`)에서 멱등하게 처리하기 위해서다. TanStack Query는 워크스페이스 목록, bootstrap, 채널 브라우저처럼 이벤트로 바뀌지 않는 조회에만 쓴다. 가상 스크롤(MSG-09)과 IndexedDB 대기열(RT-05)은 M1 잔여 작업에서 구현했다(아래 보정).
@@ -778,8 +784,9 @@ apps/web/src
 |---|---|---|
 | 단위 | Vitest | 권한 정책, 검색 수식어 파서, 메시지 렌더러(XSS 케이스), 알림 대상 계산 |
 | 통합 | Vitest + Testcontainers (PG, Redis, SeaweedFS) | API 엔드포인트, 트랜잭션, `channel_seq` 동시성, 이벤트 발행 |
-| **권한** | 정책 테이블에서 자동 생성 | 03 §12의 모든 조합 × REST/WS/검색/파일 경로 (ADM-03). 조합: `common/permission/policy.test.ts`(§12 모든 행 × 역할·관계), 관리 행 HTTP: `test/integration/adm.test.ts`. 경로: `domain.test.ts`·`m2`·`m3`(파일·검색)·`m3-security`(알림)·`m4-qa`(`/sync`)·`test/realtime/gateway.test.ts`. 모든 엔드포인트를 훑는 테스트는 아직 없다(03 ADM-03 첫 조건) |
+| **권한** | 정책 테이블에서 자동 생성 | 03 §12의 모든 조합 × REST/WS/검색/파일 경로 (ADM-03). 조합: `common/permission/policy.test.ts`(§12 모든 행 × 역할·관계), 관리 행 HTTP: `test/integration/adm.test.ts`. 경로: `domain.test.ts`·`m2`·`m3`(파일·검색)·`m3-security`(알림)·`m4-qa`(`/sync`)·`test/realtime/gateway.test.ts`. 모든 경로 열거: `test/integration/adm03-all-routes.test.ts`(등록된 REST 경로 전부를 분류표와 대조, 분류하지 않은 새 경로는 실패), 이벤트 audience: `test/realtime/adm03-event-audience.test.ts`(`EVENT_TYPES` 전부, 현재 27종). **새 엔드포인트·이벤트를 추가하면 두 테스트의 분류표에 넣어야 한다** |
 | 보안 헤더 | Playwright | 5180(serve-proxied)의 CSP·nosniff·HSTS(https일 때만), 브라우저 CSP 위반 0건, 쿠키 속성·CSRF(`tests/e2e/specs/adm-04-security.spec.ts`). 운영 HTTPS(Secure 쿠키, WSS, API HSTS)는 운영 연결 때 (08 §4) |
+| 접근성·반응형·언어 (UX) | Playwright + axe-core | `ux-a11y.spec.ts`(주요 화면 WCAG 2.1 A·AA, 라이트·다크·360px·영어), `ux-04-responsive.spec.ts`(360·767·1280px), `ux-07-language.spec.ts`. 번역 키 일치는 단위 `apps/web/src/i18n/locales.test.ts`. 실제 모바일 기기·스크린리더 청취·200% 확대는 사람 확인(08 §4.2) |
 | 실시간 | 다중 클라이언트 시나리오 | 끊김·재연결, 이벤트 순서 뒤바뀜, Gateway 구멍 보충(PUBLISH 누락 주입), 같은 clientMsgId로 재전송 |
 | E2E | Playwright (브라우저 2개 동시) | 핵심 흐름: 가입 → 워크스페이스 → 채널 → 메시지 → 스레드 → 검색 → 알림 |
 | IME | Playwright + 조합 입력 이벤트 | 한글 조합 중 Enter (MSG-01) |
@@ -819,4 +826,5 @@ apps/web/src
 ## 16. 다음 단계
 - M1~M4 완료(진행 표는 00). M4에서 데스크톱 셸(§3.2)과 `focus.clientType=desktop` 알림 우선순위(§8.5 4단계)를 Linux VM의 실제 Electron 앱으로 확인했다. 설치 파일·서명·자동 업데이트는 Windows/macOS 실기기 QA가 남았다(R4).
 - ADM(WS-05·06, ADM-01~04) 완료(2026-12-09): 관리 API(§6.2), `member.*`·`workspace.updated` 이벤트(§7.3), 끊긴 사이 빠진 워크스페이스 처리(§7.5 6번), 비활성화는 워크스페이스 단위 차단(§8.1), 웹 보안 헤더(§6.1). WS-04 도메인 자동 가입(`/workspaces/discover`)은 남았다.
-- 다음은 UX-04 반응형(11주차)과 안정화(부하·재연결 테스트, 운영 HTTPS 확인, 데스크톱 실기기 QA)다.
+- UX 단계(11주차 전반) 완료(2026-12-09): 좁은 화면 오버레이(§10, 06 §4.2), 화면 언어 계정 저장·`me.updated`(§6.2·§7.3·§7.5 7번), 셸 `setLanguage`(§3.2), 모든 경로 권한 테스트(§13).
+- 다음은 11주차 안정화: k6 부하(§12, `tests/load` 아직 비어 있음)와 권한 캐시 필요 여부(§8.2), 재연결·유실 점검(§7.5), 그다음 사내 베타 준비(운영 HTTPS 확인, 데스크톱 실기기 QA, 08).

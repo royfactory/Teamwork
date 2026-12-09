@@ -270,6 +270,7 @@ export const MessageRow = memo(function MessageRow({
             // roving tabindex: Tab 한 번으로 들어와 ←/→로 옮긴다
             <Toolbar label={t('message.actions')} className="p-0.5">
               {ctx.isMember &&
+                !ctx.readOnly &&
                 QUICK_REACTIONS.map((e) => (
                   <IconButton
                     key={e}
@@ -278,7 +279,7 @@ export const MessageRow = memo(function MessageRow({
                     onClick={() => ctx.react(m, e)}
                   />
                 ))}
-              {ctx.isMember && (
+              {ctx.isMember && !ctx.readOnly && (
                 <EmojiPickerPopover
                   onOpenChange={setPickerOpen}
                   trigger={<IconButton label={t('message.react')} icon={<SmilePlus size={15} />} />}
@@ -297,7 +298,7 @@ export const MessageRow = memo(function MessageRow({
                 icon={<Link2 size={15} />}
                 onClick={() => onCopyLink(m)}
               />
-              {mine && (
+              {mine && !ctx.readOnly && (
                 <IconButton
                   label={t('message.edit')}
                   icon={<Pencil size={15} />}

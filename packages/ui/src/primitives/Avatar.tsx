@@ -72,17 +72,19 @@ function AvatarImage({ userId, name, src, size = 36, className }: AvatarProps) {
       className={cn('shrink-0 rounded-full object-cover', className)}
     />
   ) : (
+    // 이니셜은 장식이다(이름은 옆에 글자로 있거나 버튼 이름에 있다). 글자 노드가 아니라 ::before로 그려
+    // 버튼·링크 안에 있어도 "보이는 글자 = 이름" 검사(WCAG 2.5.3, UX-06 axe)에 섞이지 않게 한다.
+    // 흰 글자 대비는 06 §5.1 아바타 6색 표(최소 4.84)로 확인한다
     <span
       aria-hidden
+      data-initials={initials(name)}
       className={cn(
-        'inline-flex shrink-0 select-none items-center justify-center rounded-full font-bold text-fg-on-brand',
+        'inline-flex shrink-0 select-none items-center justify-center rounded-full font-bold text-fg-on-brand before:content-[attr(data-initials)]',
         avatarColor(userId),
         font,
         className,
       )}
       style={{ width: size, height: size }}
-    >
-      {initials(name)}
-    </span>
+    />
   );
 }

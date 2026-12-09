@@ -71,5 +71,5 @@ export function HighlightedText({
     at = r.end;
   });
   if (at < s.text.length) parts.push(s.text.slice(at));
-  return <span className="whitespace-pre-wrap break-words">{parts}</span>;
+  return <span className="whitespace-pre-wrap wrap-anywhere">{parts}</span>;
 }

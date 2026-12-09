@@ -1,4 +1,7 @@
-// 셸이 직접 그리는 문자열(메뉴, 트레이, 대화상자). 웹 UI 문자열은 apps/web i18n에 있다 (UX-07)
+import type { DesktopLanguage } from '@weave/shared';
+
+// 셸이 직접 그리는 문자열(메뉴, 트레이, 뱃지 설명, 대화상자). 웹 UI 문자열은 apps/web i18n에 있다 (UX-07).
+// 알림 제목·본문은 웹이 자기 언어로 만들어 넘긴다
 
 const ko = {
   'app.name': '세아위브',
@@ -41,6 +44,7 @@ const ko = {
   'tray.quit': '종료',
   'tray.tooltip': '세아위브',
   'tray.tooltipMentions': '세아위브 · 멘션 {count}개',
+  'dialog.configError': '앱 설정이 잘못되어 시작할 수 없습니다.',
 } as const;
 
 export type MessageKey = keyof typeof ko;
@@ -85,12 +89,24 @@ const en: Record<MessageKey, string> = {
   'tray.dndOneHour': 'Do Not Disturb (1 hour)',
   'tray.quit': 'Quit',
   'tray.tooltip': 'Sae-A Weave',
-  'tray.tooltipMentions': 'Sae-A Weave · {count} mentions',
+  'tray.tooltipMentions': 'Sae-A Weave · Mentions: {count}',
+  'dialog.configError': "The app isn't set up correctly and can't start.",
 };
 
 export type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
-/** OS 언어가 영어면 영어, 나머지는 기본 한국어 */
+/**
+ * UX-07 셸 언어: 웹이 setLanguage로 알려 준 마지막 값(settings.json에 저장)이 있으면 그것,
+ * 없으면 OS 언어(영어면 영어, 나머지는 한국어)
+ */
+export function resolveShellLanguage(
+  stored: DesktopLanguage | null,
+  osLocale: string,
+): DesktopLanguage {
+  return stored ?? (osLocale.toLowerCase().startsWith('en') ? 'en' : 'ko');
+}
+
+/** 'ko'·'en' 또는 OS 언어 문자열. 영어면 영어, 나머지는 기본 한국어 */
 export function createTranslator(locale: string): Translate {
   const dict: Record<MessageKey, string> = locale.toLowerCase().startsWith('en') ? en : ko;
   return (key, vars) =>

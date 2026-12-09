@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DESKTOP_LIMITS, type DesktopDeepLink } from '@weave/shared';
+import { DESKTOP_LIMITS, DesktopSetLanguageArgs, type DesktopDeepLink } from '@weave/shared';
 import { badgeText, shouldRequestAttention, trayState } from './badge.js';
-import { createTranslator } from './i18n.js';
+import { createTranslator, resolveShellLanguage } from './i18n.js';
+import { guarded, type BridgeIpcError } from './ipc-guard.js';
+import { isTrustedSender } from './navigation.js';
 import {
   BADGE_RED,
   drawAppIcon,
@@ -12,7 +14,12 @@ import {
 } from './icons.js';
 import { DeepLinkQueue, decideClose, deepLinkFromArgv, scheduleUpdateChecks } from './lifecycle.js';
 import { buildMenuTemplate, buildTrayMenuTemplate } from './menu.js';
-import { applySettingsUpdate, parseStoredSettings } from './settings.js';
+import {
+  applySettingsUpdate,
+  parseStoredLanguage,
+  parseStoredSettings,
+  serializeSettings,
+} from './settings.js';
 import { restoreWindowState } from './window-state.js';
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { MenuItemConstructorOptions } from 'electron';
@@ -247,6 +254,129 @@ describe('DESK-06 표준 메뉴와 단축키', () => {
   it('영어 OS는 영어 메뉴', () => {
     expect(createTranslator('en-US')('menu.edit')).toBe('Edit');
     expect(createTranslator('ko-KR')('menu.help.version', { version: '1.2.3' })).toBe('버전 1.2.3');
+  });
+});
+
+describe('UX-07 셸 메뉴·트레이가 웹에서 고른 언어를 따른다', () => {
+  const handlers = { command: vi.fn(), back: vi.fn(), forward: vi.fn(), openInBrowser: vi.fn() };
+  const tray = (lang: 'ko' | 'en', dndActive: boolean) =>
+    buildTrayMenuTemplate({
+      t: createTranslator(lang),
+      dndActive,
+      open: vi.fn(),
+      toggleDnd: vi.fn(),
+      quit: vi.fn(),
+    }).map((i) => i.label ?? i.type);
+  const top = (lang: 'ko' | 'en', platform: 'darwin' | 'win32') =>
+    buildMenuTemplate({
+      platform,
+      version: '1.2.3',
+      devTools: false,
+      t: createTranslator(lang),
+      handlers,
+    });
+
+  it('UX-07 앱 메뉴 (macOS·Windows) 언어별', () => {
+    expect(top('ko', 'win32').map((i) => i.label)).toEqual([
+      '파일',
+      '편집',
+      '보기',
+      '창',
+      '도움말',
+    ]);
+    expect(top('en', 'win32').map((i) => i.label)).toEqual([
+      'File',
+      'Edit',
+      'View',
+      'Window',
+      'Help',
+    ]);
+    expect(top('en', 'darwin')[0]!.label).toBe('Sae-A Weave');
+    const en = flatten(top('en', 'darwin'));
+    const label = (id: string) => en.find((i) => i.id === id)?.label;
+    expect(label('preferences')).toBe('Settings…');
+    expect(label('find')).toBe('Search');
+    expect(en.find((i) => i.role === 'quit')?.label).toBe('Quit Sae-A Weave');
+    expect(en.some((i) => i.label === 'Version 1.2.3')).toBe(true);
+    // 언어를 바꿔도 단축키는 같다
+    const acc = (m: MenuItemConstructorOptions[]) => flatten(m).map((i) => i.accelerator);
+    expect(acc(top('en', 'win32'))).toEqual(acc(top('ko', 'win32')));
+  });
+
+  it('UX-07 트레이 메뉴와 툴팁 언어별', () => {
+    expect(tray('ko', false)).toEqual(['세아위브 열기', '방해금지 (1시간)', 'separator', '종료']);
+    expect(tray('en', false)).toEqual([
+      'Open Sae-A Weave',
+      'Do Not Disturb (1 hour)',
+      'separator',
+      'Quit',
+    ]);
+    expect(tray('en', true)[1]).toBe('Do Not Disturb');
+    expect(createTranslator('en')('tray.tooltipMentions', { count: '99+' })).toBe(
+      'Sae-A Weave · Mentions: 99+',
+    );
+    expect(createTranslator('en')('dialog.configError')).toMatch(/can't start/);
+  });
+
+  it('UX-07 setLanguage 전에는 OS 언어, 저장된 값이 있으면 그 언어', () => {
+    expect(resolveShellLanguage(null, 'en-US')).toBe('en');
+    expect(resolveShellLanguage(null, 'ko-KR')).toBe('ko');
+    expect(resolveShellLanguage(null, 'ja-JP')).toBe('ko');
+    expect(resolveShellLanguage('ko', 'en-US')).toBe('ko');
+    expect(resolveShellLanguage('en', 'ko-KR')).toBe('en');
+  });
+
+  it('UX-07 마지막 언어를 settings.json에 저장하고, 잘못된 값은 무시한다', () => {
+    const s = parseStoredSettings(undefined);
+    const saved = serializeSettings(s, 'en');
+    expect(parseStoredLanguage(saved)).toBe('en');
+    expect(parseStoredSettings(saved)).toEqual(s); // getSettings에는 language가 섞이지 않는다
+    expect(serializeSettings(s, null)).not.toHaveProperty('language');
+    for (const bad of [
+      undefined,
+      null,
+      {},
+      { language: 'ja' },
+      { language: 'EN' },
+      { language: 1 },
+    ])
+      expect(parseStoredLanguage(bad)).toBeNull();
+  });
+
+  it('UX-07 setLanguage IPC: 잘못된 인자·웹 앱이 아닌 프레임은 거부한다', () => {
+    const WEB = 'https://weave.sae-a.com';
+    const fn = vi.fn();
+    const h = guarded(DesktopSetLanguageArgs, (e) => isTrustedSender(e.senderFrame, WEB), fn);
+    const top = { senderFrame: { url: `${WEB}/w/1`, isMainFrame: true } };
+    const err = (f: () => unknown) => {
+      try {
+        f();
+      } catch (e) {
+        return (e as BridgeIpcError).code;
+      }
+      return 'ok';
+    };
+    for (const bad of [
+      { language: 'ja' },
+      { language: 'EN' },
+      { language: null },
+      {},
+      'en',
+      undefined,
+      { language: 'en', extra: 1 },
+    ])
+      expect(err(() => h(top, bad))).toBe('INVALID_ARGS');
+    expect(
+      err(() => h({ senderFrame: { url: `${WEB}/`, isMainFrame: false } }, { language: 'en' })),
+    ).toBe('UNTRUSTED_SENDER');
+    expect(
+      err(() =>
+        h({ senderFrame: { url: 'https://evil.test/', isMainFrame: true } }, { language: 'en' }),
+      ),
+    ).toBe('UNTRUSTED_SENDER');
+    expect(fn).not.toHaveBeenCalled();
+    h(top, { language: 'en' });
+    expect(fn).toHaveBeenCalledWith({ language: 'en' });
   });
 });
 

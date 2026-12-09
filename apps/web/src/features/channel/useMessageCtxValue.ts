@@ -3,6 +3,7 @@ import type { MessageDto, ReactionResultDto } from '@weave/shared';
 import { useCallback, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { api } from '../../api/client';
+import { noteReadOnlyError } from '../../lib/readOnly';
 import { errorText } from '../../i18n';
 import { appPath } from '../../lib/basePath';
 import { channelFor, useChannelAccess } from '../../lib/channelAccess';
@@ -59,7 +60,13 @@ export async function toggleReaction(
 /** 대화방·스레드 화면이 메시지 행에 넣는 공통 값 */
 export function useMessageCtxValue(
   wid: string,
-  opts: { isMember: boolean; onError: (text: string) => void; channelIdForThread?: string },
+  opts: {
+    isMember: boolean;
+    onError: (text: string) => void;
+    channelIdForThread?: string;
+    /** CH-06 읽기 전용 DM */
+    readOnly?: boolean;
+  },
 ): MessageCtx {
   const ws = useWorkspaces((s) => s.byWs[wid])!;
   const tz = useSession((s) => s.me?.timezone) ?? 'Asia/Seoul';
@@ -67,7 +74,7 @@ export function useMessageCtxValue(
   const [, setParams] = useSearchParams();
   const access = useChannelAccess((s) => s.byId);
   const me = ws.me.userId;
-  const { onError, isMember, channelIdForThread } = opts;
+  const { onError, isMember, channelIdForThread, readOnly = false } = opts;
 
   const openThread = useCallback(
     (rootId: string) => {
@@ -82,7 +89,10 @@ export function useMessageCtxValue(
   );
   const react = useCallback(
     (m: MessageDto, emoji: string) =>
-      void toggleReaction(wid, me, m, emoji).catch((e) => onError(errorText(e))),
+      void toggleReaction(wid, me, m, emoji).catch((e) => {
+        noteReadOnlyError(wid, m.channelId, e);
+        onError(errorText(e));
+      }),
     [wid, me, onError],
   );
   const resolver = useMemo<ContentResolver>(
@@ -110,10 +120,11 @@ export function useMessageCtxValue(
       users: ws.users,
       channels: ws.channels,
       isMember,
+      readOnly,
       openThread,
       react,
       resolver,
     }),
-    [wid, me, tz, ws.users, ws.channels, isMember, openThread, react, resolver],
+    [wid, me, tz, ws.users, ws.channels, isMember, readOnly, openThread, react, resolver],
   );
 }

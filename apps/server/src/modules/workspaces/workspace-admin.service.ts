@@ -23,7 +23,7 @@ import { can, type Action, type PolicyContext } from '../../common/permission/po
 import { Publisher, type EventBuffer } from '../../realtime/publisher/publisher.js';
 import { PasswordLoginService } from '../auth/password-login.service.js';
 import { SessionService } from '../auth/session.service.js';
-import { toChannelDto } from '../channels/channel.repo.js';
+import { emitDmReadOnlyChanged, toChannelDto } from '../channels/channel.repo.js';
 import { toUserDto } from '../users/user.mapper.js';
 import {
   settingsOf,
@@ -282,6 +282,7 @@ export class WorkspaceAdminService {
         if (PROVISIONAL.deactivationRevokesInviteLinks)
           await revokeInviteLinks(tx, wid, { createdBy: uid });
         events.emit(wid, 'member.deactivated', { kind: 'workspace' }, { userId: uid });
+        await emitDmReadOnlyChanged(tx, events, wid, uid);
         deactivated = true;
       } else if (body.status === 'active' && m.status === 'deactivated') {
         next = (await this.setMember(tx, wid, uid, {
@@ -296,6 +297,7 @@ export class WorkspaceAdminService {
           { kind: 'workspace' },
           { user: toUserDto(u!), role: next.role as WorkspaceRole },
         );
+        await emitDmReadOnlyChanged(tx, events, wid, uid);
       }
       const [u] = await tx.select().from(users).where(eq(users.id, uid));
       return toAdminMemberDto(next, u!);
@@ -396,6 +398,8 @@ export class WorkspaceAdminService {
       if (PROVISIONAL.deactivationRevokesInviteLinks)
         await revokeInviteLinks(tx, wid, { createdBy: actor.userId });
       events.emit(wid, 'member.left', { kind: 'workspace' }, { userId: actor.userId });
+      // CH-06 나간 사람과의 1:1 DM도 읽기 전용 (DM 멤버십은 남는다, leaveAllChannels는 채널만 뺀다)
+      await emitDmReadOnlyChanged(tx, events, wid, actor.userId);
     });
   }
 

@@ -6,12 +6,20 @@
 @source '../../../packages/ui/src';
 @source '../../../packages/editor/src';
 
-/* 글꼴 파일(Pretendard 등)은 public/fonts에 직접 호스팅한다 (06 §3.1). 파일 추가 전까지는 시스템 글꼴로 대체된다. */
+/* 글꼴 파일(Pretendard Variable 다이나믹 서브셋)은 public/fonts/pretendard에 직접 호스팅하고 index.html이 불러온다 (06 §3.1) */
 
 html,
 body,
 #root {
   height: 100%;
+}
+
+/*
+ * UX-04 앱 높이: 모바일 키보드가 올라오면 보이는 영역(visualViewport)만큼 줄여 작성기가 가려지지 않게 한다.
+ * --app-height는 main.tsx가 visualViewport로 갱신한다. 없으면 100dvh(동적 뷰포트)
+ */
+@utility h-app {
+  height: var(--app-height, 100dvh);
 }
 body {
   font-family: var(--font-sans);
@@ -20,7 +28,8 @@ body {
   color: var(--text-primary);
   background: var(--bg-canvas);
   word-break: keep-all;
-  overflow-wrap: anywhere;
+  /* UI 글자(탭·버튼·뱃지)는 단어 중간에서 끊지 않는다. 긴 URL·파일 이름이 들어가는 메시지 본문·작성기·검색 본문만 anywhere (06 §3.1) */
+  overflow-wrap: break-word;
 }
 :focus-visible {
   outline: 2px solid var(--border-focus);
@@ -34,6 +43,9 @@ body {
   float: left;
   height: 0;
   pointer-events: none;
+}
+.weave-composer {
+  overflow-wrap: anywhere;
 }
 .weave-composer code {
   border-radius: var(--radius-sm);

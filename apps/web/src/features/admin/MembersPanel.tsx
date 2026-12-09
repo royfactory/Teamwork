@@ -234,8 +234,14 @@ export function MembersPanel({ ws }: { ws: WorkspaceState }) {
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-line">
-          <table ref={tableRef} className="w-full border-collapse text-left text-sm">
+        // UX-04 좁은 화면에서는 표를 가로로 스크롤한다. 스크롤 영역은 키보드로도 옮길 수 있게 포커스를 받는다 (UX-06)
+        <div
+          role="region"
+          aria-label={t('admin.tableRegion')}
+          tabIndex={0}
+          className="relative overflow-x-auto rounded-lg border border-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        >
+          <table ref={tableRef} className="w-full min-w-[640px] border-collapse text-left text-sm">
             <caption className="sr-only">{t('admin.tableCaption', { result: resultText })}</caption>
             <thead className="bg-subtle text-xs font-semibold text-fg-muted">
               <tr>
@@ -302,7 +308,7 @@ export function MembersPanel({ ws }: { ws: WorkspaceState }) {
                       </span>
                     </th>
                     <td className="max-w-56 truncate px-3 py-2">{m.user.email}</td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2 whitespace-nowrap">
                       <span
                         className={
                           m.role === 'member'
@@ -313,7 +319,7 @@ export function MembersPanel({ ws }: { ws: WorkspaceState }) {
                         {ROLE_LABEL[m.role]()}
                       </span>
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2 whitespace-nowrap">
                       <span
                         className={
                           m.status === 'active'

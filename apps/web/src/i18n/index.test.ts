@@ -12,3 +12,14 @@ describe('UX-01 오류 문구', () => {
     expect(errorText(new Error('boom'))).toBe('문제가 생겼습니다. 다시 시도해 주세요.');
   });
 });
+
+describe('CH-06 UX-07 이유가 있는 오류 문구', () => {
+  it('CONVERSATION_READ_ONLY는 details.reason에 따라 문구가 다르다', () => {
+    expect(errorText({ code: 'CONVERSATION_READ_ONLY', details: { reason: 'peer_left' } })).toBe(
+      '워크스페이스를 나간 멤버와의 대화는 읽기 전용입니다.',
+    );
+    expect(
+      errorText({ code: 'CONVERSATION_READ_ONLY', details: { reason: 'peer_deactivated' } }),
+    ).toBe('비활성화된 멤버와의 대화는 읽기 전용입니다.');
+  });
+});

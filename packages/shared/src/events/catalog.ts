@@ -5,7 +5,7 @@ import { EmojiShortcode } from '../schemas/doc.js';
 import { DraftUpdatedPayload } from '../schemas/drafts.js';
 import { MessageDto, ReadStateDto, ThreadFollowDto } from '../schemas/messages.js';
 import { ThreadReadStateDto, ThreadSummaryDto } from '../schemas/threads.js';
-import { UserDto } from '../schemas/users.js';
+import { MeUpdatedPayload, UserDto } from '../schemas/users.js';
 import { WorkspaceInfoDto, WorkspaceRole } from '../schemas/workspaces.js';
 
 // 실시간 이벤트 카탈로그 (04 §7.3). 새 이벤트는 add-realtime-event 스킬로 추가한다.
@@ -23,6 +23,7 @@ export const EVENT_PAYLOADS = {
   'message.updated': z.object({ message: MessageDto }),
   'message.deleted': z.object({ message: MessageDto, hard: z.boolean() }),
   'channel.created': z.object({ channel: ChannelDto }),
+  /** CH-02 이름·주제 변경. CH-06 1:1 DM 상대의 비활성화·재활성화·나가기·재가입 때도 온다 (channel.readOnlyReason이 바뀜) */
   'channel.updated': z.object({ channel: ChannelDto }),
   'channel.archived': z.object({ channel: ChannelDto }),
   'channel.unarchived': z.object({ channel: ChannelDto }),
@@ -34,6 +35,11 @@ export const EVENT_PAYLOADS = {
   'channel.prefs_updated': ChannelPrefsDto,
   /** AUTH-06 프로필, PRES-03 상태 메시지(설정·지움·만료) */
   'user.updated': z.object({ user: UserDto }),
+  /**
+   * UX-07 본인만 보는 설정(화면 언어 locale)이 바뀜 (본인, 활성 멤버인 워크스페이스마다 하나씩 — 같은 값이라 여러 번 받아도 된다).
+   * 다른 기기는 받은 값으로 덮어쓴다. locale은 user.updated(UserDto)에 싣지 않는다
+   */
+  'me.updated': MeUpdatedPayload,
 
   // ── M2 ──
   /** MSG-07 (대화방 멤버). count는 이 이모지의 권위 있는 총 개수. 0이면 요약에서 뺀다 */

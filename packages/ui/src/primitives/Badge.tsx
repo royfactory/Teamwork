@@ -46,7 +46,7 @@ export function Badge({
       <span
         aria-hidden
         className={cn(
-          'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-xs font-bold text-fg-on-brand',
+          'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-xs font-bold whitespace-nowrap text-fg-on-brand',
           variant === 'count' ? 'bg-badge-count' : 'bg-badge',
         )}
       >

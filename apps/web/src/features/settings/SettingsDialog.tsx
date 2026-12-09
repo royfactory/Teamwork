@@ -23,14 +23,21 @@ const NotificationSettings = lazy(() =>
   })),
 );
 import { api } from '../../api/client';
-import { errorText, t } from '../../i18n';
+import {
+  BROWSER_LANGUAGE,
+  errorText,
+  localeFromPref,
+  prefFromLocale,
+  t,
+  type LanguagePreference,
+} from '../../i18n';
 import { browserTimeZone, describeUserAgent, fullLabel, timeZones } from '../../lib/format';
 import { useSession } from '../../stores/session';
 import { qk } from '../shell/useWorkspaceData';
 
 type Notice = { ok: boolean; text: string } | null;
 
-export type SettingsTab = 'profile' | 'notifications' | 'desktop' | 'security';
+export type SettingsTab = 'profile' | 'general' | 'notifications' | 'desktop' | 'security';
 
 /** 설정: 프로필(AUTH-06), 알림(NOTI-03~05, 이 워크스페이스), 보안 > 로그인된 기기(AUTH-05) */
 export function SettingsDialog({
@@ -59,12 +66,16 @@ export function SettingsDialog({
         <Tabs defaultValue={initialTab}>
           <TabsList label={t('settings.tabs')}>
             <TabsTrigger value="profile">{t('settings.profile')}</TabsTrigger>
+            <TabsTrigger value="general">{t('settings.general')}</TabsTrigger>
             <TabsTrigger value="notifications">{t('settings.notifications')}</TabsTrigger>
             {isDesktop() && <TabsTrigger value="desktop">{t('desktop.settingsTab')}</TabsTrigger>}
             <TabsTrigger value="security">{t('settings.security')}</TabsTrigger>
           </TabsList>
           <TabsContent value="profile">
             <ProfileForm me={me} />
+          </TabsContent>
+          <TabsContent value="general">
+            <LanguageSettings me={me} />
           </TabsContent>
           <TabsContent value="notifications">
             <Suspense fallback={<Spinner label={t('common.loading')} />}>
@@ -84,6 +95,59 @@ export function SettingsDialog({
         <Spinner label={t('common.loading')} />
       )}
     </Dialog>
+  );
+}
+
+/**
+ * UX-07 언어: 브라우저 따르기 / 한국어 / English. 서버(PATCH /me locale, null = 브라우저 따르기)에 저장한다.
+ * 응답(MeDto)을 세션에 넣으면 lib/languageSync.ts가 캐시를 고치고 다시 불러온다. 다른 기기는 me.updated로 따라온다.
+ * 방향키로 고르는 중에 다시 불러오지 않게 [저장]을 따로 둔다
+ */
+function LanguageSettings({ me }: { me: MeDto }) {
+  const saved = prefFromLocale(me.locale);
+  const [pref, setPref] = useState<LanguagePreference>(saved);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice>(null);
+  const langName = (l: 'ko' | 'en') => t(`settings.language.${l}`);
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setNotice(null);
+        try {
+          const body: UpdateMeBody = { locale: localeFromPref(pref) };
+          const updated = await api<MeDto>('PATCH', '/me', body);
+          useSession.setState({ me: updated });
+        } catch (err) {
+          setNotice({ ok: false, text: errorText(err) });
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <Select
+        label={t('settings.language')}
+        hint={t('settings.languageHint')}
+        value={pref}
+        onChange={(e) => setPref(e.target.value as LanguagePreference)}
+        options={[
+          {
+            value: 'auto',
+            label: t('settings.language.auto', { lang: langName(BROWSER_LANGUAGE) }),
+          },
+          { value: 'ko', label: langName('ko'), lang: 'ko' },
+          { value: 'en', label: langName('en'), lang: 'en' },
+        ]}
+      />
+      <NoticeLine notice={notice} />
+      <div>
+        <Button type="submit" disabled={pref === saved || busy}>
+          {t('common.save')}
+        </Button>
+      </div>
+    </form>
   );
 }
 

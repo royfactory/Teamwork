@@ -6,6 +6,20 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
 const UUID = /^[0-9a-f-]{36}$/i;
 
+// UX-07 서비스 워커는 앱의 i18n을 쓸 수 없다 → 쓰는 문구만 작은 표로 둔다(앱 locales의 notify.hiddenBody와 같은 문구).
+// 언어는 등록 주소의 ?lang=(push.ts가 화면 언어를 넣는다). 없거나 모르는 값이면 한국어
+const TEXT = {
+  ko: { hiddenBody: '새 메시지가 있습니다' },
+  en: { hiddenBody: 'You have a new message' },
+};
+const LANG = (() => {
+  try {
+    return new URL(self.location.href).searchParams.get('lang') === 'en' ? 'en' : 'ko';
+  } catch {
+    return 'ko';
+  }
+})();
+
 function pathOf(p) {
   if (!UUID.test(p.wid) || !UUID.test(p.channelId) || !UUID.test(p.messageId)) return '';
   if (p.threadRootId && UUID.test(p.threadRootId))
@@ -24,7 +38,7 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(p.title.slice(0, 200), {
       // 미리보기 숨기기면 body가 null → 일반 문구
-      body: typeof p.body === 'string' ? p.body.slice(0, 100) : '새 메시지가 있습니다',
+      body: typeof p.body === 'string' ? p.body.slice(0, 100) : TEXT[LANG].hiddenBody,
       tag: typeof p.tag === 'string' ? p.tag : undefined,
       silent: !p.sound,
       data: { path: pathOf(p) },

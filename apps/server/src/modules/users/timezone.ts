@@ -1,4 +1,5 @@
 import { users, workspaceMembers } from '@weave/db';
+import { UserLocale } from '@weave/shared';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import type { Tx } from '../../common/db/tx.js';
 import type { EventBuffer } from '../../realtime/publisher/publisher.js';
@@ -17,18 +18,37 @@ export function isValidTimezone(tz: string): boolean {
 /** 사용자가 PATCH /me로 시간대를 직접 고른 적이 있는가 (users.preferences.timezoneManual) */
 export const TIMEZONE_MANUAL_KEY = 'timezoneManual';
 
+/** 활성 멤버인 워크스페이스 ID 목록 (사용자 단위 변경을 워크스페이스별 이벤트로 낼 때) */
+async function activeWorkspaceIds(tx: Tx, userId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ wid: workspaceMembers.workspaceId })
+    .from(workspaceMembers)
+    .where(and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.status, 'active')));
+  return rows.map((r) => r.wid);
+}
+
 /** 프로필 변경을 같은 워크스페이스 멤버에게 알린다 (AUTH-06, user.updated) */
 export async function emitUserUpdated(
   tx: Tx,
   events: EventBuffer,
   u: typeof users.$inferSelect,
 ): Promise<void> {
-  const memberships = await tx
-    .select({ wid: workspaceMembers.workspaceId })
-    .from(workspaceMembers)
-    .where(and(eq(workspaceMembers.userId, u.id), eq(workspaceMembers.status, 'active')));
-  for (const m of memberships)
-    events.emit(m.wid, 'user.updated', { kind: 'workspace' }, { user: toUserDto(u) });
+  for (const wid of await activeWorkspaceIds(tx, u.id))
+    events.emit(wid, 'user.updated', { kind: 'workspace' }, { user: toUserDto(u) });
+}
+
+/**
+ * 본인만 보는 설정(UX-07 locale) 변경을 본인의 다른 기기에 알린다 (me.updated, audience = 본인).
+ * 이벤트는 워크스페이스 단위라 활성 멤버인 워크스페이스마다 하나씩 낸다 (같은 값이라 클라이언트는 덮어쓰기만 한다)
+ */
+export async function emitMeUpdated(
+  tx: Tx,
+  events: EventBuffer,
+  u: Pick<typeof users.$inferSelect, 'id' | 'locale'>,
+): Promise<void> {
+  const locale = UserLocale.nullable().catch(null).parse(u.locale);
+  for (const wid of await activeWorkspaceIds(tx, u.id))
+    events.emit(wid, 'me.updated', { kind: 'user', userId: u.id }, { locale });
 }
 
 /**

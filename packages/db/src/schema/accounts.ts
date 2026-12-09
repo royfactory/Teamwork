@@ -25,7 +25,8 @@ export const users = pgTable(
     displayName: text(),
     title: text(),
     timezone: text().notNull().default('Asia/Seoul'),
-    locale: text().notNull().default('ko'),
+    /** UX-07 화면 언어 'ko' | 'en'. NULL = 브라우저 언어를 따른다(사용자가 직접 고름). 기본 'ko' */
+    locale: text().default('ko'),
     avatarKey: text(),
     /** AUTH-06 아바타를 바꿀 때마다 1씩 (스토리지 키·캐시 무효화) */
     avatarVersion: integer().notNull().default(0),
@@ -52,6 +53,7 @@ export const users = pgTable(
       'users_status_text_len',
       sql`${t.statusText} IS NULL OR char_length(${t.statusText}) <= 100`,
     ),
+    check('users_locale', sql`${t.locale} IS NULL OR ${t.locale} IN ('ko', 'en')`),
     check(
       'users_presence_manual',
       sql`${t.presenceManual} IS NULL OR ${t.presenceManual} = 'away'`,

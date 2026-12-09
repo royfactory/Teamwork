@@ -32,7 +32,7 @@ import type { Tx } from '../../common/db/tx.js';
 import { DB } from '../../common/infra/tokens.js';
 import { can } from '../../common/permission/policy.js';
 import { Publisher } from '../../realtime/publisher/publisher.js';
-import { requireReadable } from '../channels/channel.repo.js';
+import { assertConversationWritable, requireReadable } from '../channels/channel.repo.js';
 import { withFiles } from '../files/file.repo.js';
 import { withMessageExtras } from '../reactions/reaction.repo.js';
 import { toMessageDto, type MessageRow } from './message.mapper.js';
@@ -263,6 +263,7 @@ export class MessagesService {
     if (!can(actor, 'message.edit', { isAuthor: m.userId === actor.userId }))
       throw new DomainError('FORBIDDEN');
     if (channel.archivedAt) throw new DomainError('CHANNEL_ARCHIVED');
+    await assertConversationWritable(this.db, actor.workspaceId, channel);
     const prepared = await prepareDoc(this.db, actor.workspaceId, contentJson);
     const clean = prepared.doc;
     const contentText = plain(clean, m.hasFiles);

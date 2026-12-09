@@ -41,10 +41,10 @@ test('PRES-01 CH-08 활성 클라이언트가 있으면 DM 항목에 온라인 �
   const { bob, dot } = await dmWithBob(browser);
   await expect(dot).toHaveAttribute('data-presence', 'online', { timeout: 5_000 });
   const fill = await dot.evaluate((el) => getComputedStyle(el).backgroundColor);
-  await expect(meMenu(bob)).toHaveAccessibleName('내 상태와 프로필 (접속 중)');
+  await expect(meMenu(bob)).toHaveAccessibleName(/^내 상태와 프로필 \(접속 중\) · /);
   await meMenu(bob).click();
   await bob.getByRole('menuitem', { name: '자리 비움으로 설정' }).click();
-  await expect(meMenu(bob)).toHaveAccessibleName('내 상태와 프로필 (자리 비움)');
+  await expect(meMenu(bob)).toHaveAccessibleName(/^내 상태와 프로필 \(자리 비움\) · /);
   await expect(dot).toHaveAttribute('data-presence', 'away', { timeout: 5_000 });
   expect(await dot.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(fill); // 채운 원 → 빈 원
   await meMenu(bob).click();

@@ -242,7 +242,7 @@ export function QuickSwitcher({
                         {e.label}
                       </span>
                       {e.kind === 'channel' && !e.channel.joined && (
-                        <span className="ml-auto text-xs text-fg-subtle">
+                        <span className="ml-auto shrink-0 text-xs whitespace-nowrap text-fg-subtle">
                           {t('switcher.notJoined')}
                         </span>
                       )}

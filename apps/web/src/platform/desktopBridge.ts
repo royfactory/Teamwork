@@ -3,6 +3,7 @@ import type {
   DesktopCommand,
   DesktopDeepLink,
   DesktopNotificationTarget,
+  DesktopLanguage,
   DesktopNotifyPermission,
   DesktopSettings,
   DesktopShowNotificationArgs,
@@ -91,10 +92,25 @@ export function setDesktopDnd(active: boolean) {
   });
 }
 
+let lastLanguage: DesktopLanguage | null = null;
+/**
+ * UX-07 셸 메뉴·트레이 언어. 웹 화면 언어(브라우저 따르기면 해석한 값)를 시작할 때와 바뀔 때 보낸다.
+ * 이 함수가 없는 이전 셸이면 아무것도 하지 않는다(셸은 OS 언어를 유지)
+ */
+export function setDesktopLanguage(language: DesktopLanguage) {
+  const b = bridge();
+  if (!b?.setLanguage || lastLanguage === language) return;
+  lastLanguage = language;
+  void b.setLanguage({ language }).catch(() => {
+    lastLanguage = null;
+  });
+}
+
 /** 테스트용: 보낸 값 기억을 지운다 */
 export function resetDesktopForTest() {
   lastBadge = null;
   lastDnd = null;
+  lastLanguage = null;
   useDesktopPermission.setState({ permission: 'denied', known: false });
   useDesktopUpdate.setState({ ready: null });
 }

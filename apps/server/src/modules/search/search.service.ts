@@ -27,7 +27,7 @@ import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-
 import type { Actor } from '../../common/auth/context.js';
 import { DomainError } from '../../common/errors/domain-error.js';
 import { DB, SEARCH } from '../../common/infra/tokens.js';
-import { dmMemberMap, toChannelDto } from '../channels/channel.repo.js';
+import { dmMemberMap, dmReadOnlyReasons, toChannelDto } from '../channels/channel.repo.js';
 import { toFileDto } from '../files/file.repo.js';
 import { toMessageDto } from '../messages/message.mapper.js';
 import { withMessageExtras } from '../reactions/reaction.repo.js';
@@ -252,8 +252,16 @@ export class SearchService {
           .where(and(eq(channels.workspaceId, wid), inArray(channels.id, chanIds)))
       : [];
     const dmIds = chans.filter((c) => c.type === 'dm' || c.type === 'group_dm').map((c) => c.id);
-    const dmMembers = await dmMemberMap(this.db, wid, dmIds);
-    const byId = new Map(chans.map((c) => [c.id, toChannelDto(c, dmMembers.get(c.id) ?? null)]));
+    const [dmMembers, readOnly] = await Promise.all([
+      dmMemberMap(this.db, wid, dmIds),
+      dmReadOnlyReasons(this.db, wid, chans),
+    ]);
+    const byId = new Map(
+      chans.map((c) => [
+        c.id,
+        toChannelDto(c, dmMembers.get(c.id) ?? null, readOnly.get(c.id) ?? null),
+      ]),
+    );
     return {
       hits: dtos.map((m) => ({
         message: m,

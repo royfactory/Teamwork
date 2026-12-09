@@ -211,7 +211,9 @@ describe('NOTI-04 Banner / NOTI-05 방해금지 표시', () => {
   it('AUTH-06 아바타 이미지가 깨지면 이니셜로 대신한다', () => {
     const { container } = render(<Avatar userId="u" name="김지은" src="/x.png" />);
     fireEvent.error(container.querySelector('img')!);
-    expect(screen.getByText('지은')).toBeInTheDocument();
+    // 이니셜은 ::before(data-initials)로 그린다: 장식이라 글자 노드·접근성 이름에 섞이지 않는다 (UX-06)
+    expect(container.querySelector('[data-initials="지은"]')).toBeInTheDocument();
+    expect(container).not.toHaveTextContent('지은');
   });
 });
 
@@ -231,8 +233,8 @@ describe('SRCH-01 SearchResultCard', () => {
         onNavigate={nav}
       />,
     );
-    const link = screen.getByRole('link', { name: '김지은 #배포 스레드 답글 오후 3:20' });
-    expect(link).toHaveAccessibleDescription('배포');
+    // UX-06 보이는 본문도 이름에 들어간다 (Label in Name)
+    const link = screen.getByRole('link', { name: '#배포 스레드 답글 김지은 오후 3:20 배포' });
     expect(link).toHaveAttribute('href', '/w/1/c/2?m=3');
     expect(screen.getByText('스레드 답글')).toBeInTheDocument();
     fireEvent.click(link, { ctrlKey: true });

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_DESKTOP_SETTINGS,
+  DESKTOP_IPC,
   DesktopBadgeArgs,
+  DesktopSetLanguageArgs,
   DesktopSettings,
   DesktopShowNotificationArgs,
   UpdateDesktopSettingsArgs,
@@ -97,5 +99,25 @@ describe('DESK 브리지 인자 검증', () => {
     expect(UpdateDesktopSettingsArgs.safeParse({ webOrigin: 'https://evil.test' }).success).toBe(
       false,
     );
+  });
+});
+
+describe('UX-07 셸 메뉴 언어', () => {
+  it('UX-07 setLanguage는 ko·en만 받고 다른 값·키는 거부', () => {
+    expect(DesktopSetLanguageArgs.safeParse({ language: 'ko' }).success).toBe(true);
+    expect(DesktopSetLanguageArgs.safeParse({ language: 'en' }).success).toBe(true);
+    for (const bad of [
+      { language: 'ja' },
+      { language: null },
+      { language: 'EN' },
+      {},
+      { language: 'ko', extra: 1 },
+    ])
+      expect(DesktopSetLanguageArgs.safeParse(bad).success).toBe(false);
+  });
+  it('UX-07 IPC 채널 이름이 있고 다른 채널과 겹치지 않는다', () => {
+    expect(DESKTOP_IPC.setLanguage).toBe('weave:desktop:set-language');
+    const names = Object.values(DESKTOP_IPC);
+    expect(new Set(names).size).toBe(names.length);
   });
 });

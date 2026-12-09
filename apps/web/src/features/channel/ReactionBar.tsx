@@ -49,12 +49,13 @@ export function ReactionBar({ m }: { m: MessageDto }) {
               mine: mine ? t('reaction.mine') : '',
             })}
             tooltip={reactionTooltip(r.userIds, r.count, r.emoji, name)}
-            disabled={!ctx.isMember}
+            // CH-06 읽기 전용 DM: 새 리액션은 막고 내 리액션 취소만 된다
+            disabled={!ctx.isMember || (ctx.readOnly && !mine)}
             onToggle={() => ctx.react(m, r.emoji)}
           />
         );
       })}
-      {ctx.isMember && (
+      {ctx.isMember && !ctx.readOnly && (
         <EmojiPickerPopover
           trigger={<ReactionAddChip label={t('message.react')} />}
           onPick={(n) => ctx.react(m, n)}

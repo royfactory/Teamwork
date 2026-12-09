@@ -238,6 +238,13 @@ class RealtimeSocket {
           if (cur && cur.id === e.data.user.id)
             useSession.setState({ me: { ...cur, ...e.data.user } });
         }
+        // UX-07 다른 기기에서 화면 언어를 바꿨다 (워크스페이스마다 같은 값이 온다 → 덮어쓰기라 멱등).
+        // 실제 전환(다시 불러오기)은 lib/languageSync.ts가 세션 변화를 보고 한다
+        if (e.type === 'me.updated') {
+          const cur = useSession.getState().me;
+          if (cur && cur.locale !== e.data.locale)
+            useSession.setState({ me: { ...cur, locale: e.data.locale } });
+        }
         if (store.byWs[e.wid]) {
           store.apply(e);
           // 화면별 쿼리 캐시(관리자 멤버 목록 등)를 setQueryData로 고치는 구독자. 멱등은 구독자가 지킨다

@@ -17,6 +17,7 @@ import {
   uniqueName,
   userIds,
 } from './helpers';
+import { file, pdf, png } from './files';
 
 const heading = (page: Page, name: string | RegExp) =>
   page.getByRole('heading', { level: 2, name });
@@ -126,8 +127,55 @@ test('THR-01 스레드 답글에도 서식·멘션·리액션·편집·삭제를
   await expect(threadLog(bob).getByText(`굵게${tag}`)).toHaveCount(0, { timeout: 3_000 });
 });
 
-test('THR-01 파일 첨부는 FILE(M3)과 함께 — 스레드 입력창에도 같은 작성기를 쓴다', async () => {
-  test.skip(true, '작성 못 함 — 의존성(FILE, M3)');
+test('THR-01 스레드 답글에도 파일을 붙일 수 있다: 스레드 작성기의 📎로 올리고 본문과 함께 보내면 상대 스레드에 첨부가 보이고, 채널 본문에는 나오지 않는다', async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const { pages, wid, c } = await room(browser, 'qa-thr-file', ['alice', 'bob']);
+  const [alice, bob] = pages as [Page, Page];
+  const root = await apiOf(alice).send(wid, c.id, unique('파일 루트'));
+  await openThread(alice, root.id);
+  await openThread(bob, root.id);
+  const panel = threadPanel(alice);
+  const tag = Date.now().toString(36);
+  // 스레드 패널 안의 📎 버튼 (채널 작성기의 버튼이 아니라)
+  const chooser = alice.waitForEvent('filechooser');
+  await panel.getByRole('button', { name: '파일 첨부' }).click();
+  await (
+    await chooser
+  ).setFiles([
+    file(`thr-${tag}.png`, 'image/png', png(120, 80)),
+    file(`thr-${tag}.pdf`, 'application/pdf', pdf()),
+  ]);
+  const attachments = panel.getByRole('list', { name: '첨부 파일' });
+  await expect(attachments.getByRole('listitem')).toHaveCount(2);
+  await expect(attachments.getByRole('progressbar')).toHaveCount(0, { timeout: 30_000 });
+  // 채널 작성기에는 첨부가 쌓이지 않는다 (스레드 작성기와 따로)
+  await expect(alice.getByRole('list', { name: '첨부 파일' })).toHaveCount(1);
+  await threadComposer(alice).click();
+  await alice.keyboard.type(`스레드 첨부 ${tag}`);
+  await alice.keyboard.press('Enter');
+  await expect(attachments).toHaveCount(0);
+  const reply = threadLog(bob)
+    .getByRole('article')
+    .filter({ hasText: `스레드 첨부 ${tag}` });
+  await expect(reply).toBeVisible({ timeout: 5_000 });
+  await expect(reply.getByRole('link', { name: `다운로드: thr-${tag}.pdf` })).toBeVisible();
+  await expect(reply.getByRole('button', { name: /이미지 열기: / })).toHaveCount(1);
+  // 채널 본문에는 답글(첨부 포함)이 나오지 않는다
+  await expect(messageLog(bob).getByText(`스레드 첨부 ${tag}`)).toHaveCount(0);
+  await expect(messageLog(bob).getByRole('link', { name: `다운로드: thr-${tag}.pdf` })).toHaveCount(
+    0,
+  );
+  // 다른 사람이 새로고침한 뒤에도(서버 기록) 답글에 첨부가 남아 있다
+  await openUrl(bob, `/w/${wid}/c/${c.id}?thread=${root.id}`, c.name);
+  await expect(threadPanel(bob)).toBeVisible();
+  await expect(
+    threadLog(bob)
+      .getByRole('article')
+      .filter({ hasText: `스레드 첨부 ${tag}` })
+      .getByRole('link', { name: `다운로드: thr-${tag}.pdf` }),
+  ).toBeVisible({ timeout: 10_000 });
 });
 
 test('THR-02 루트 아래에 참여자 아바타(최대 5명), "답글 N개", "마지막 답글 N분 전"을 보여주고 새 답글이 오면 실시간으로 갱신한다', async ({

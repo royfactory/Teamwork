@@ -1,4 +1,4 @@
-import { LOCALE, t } from '../i18n';
+import { LANGUAGE, LOCALE, t } from '../i18n';
 
 // 시간 표시는 사용자 시간대·로케일을 따른다 (UX-08)
 
@@ -28,16 +28,17 @@ export function dayLabel(iso: string, timeZone: string, now = new Date()): strin
   if (key === today) return t('time.today');
   if (key === yesterday) return t('time.yesterday');
   const sameYear = key.slice(0, 4) === today.slice(0, 4);
-  return fmt(LOCALE, {
+  const text = fmt(LOCALE, {
     timeZone,
     ...(sameYear ? {} : { year: 'numeric' }),
     month: 'long',
     day: 'numeric',
     weekday: 'short',
-  })
-    .format(new Date(iso))
-    .replace(/\s*\((.)\)|\s(.)요일$/, ' ($1$2)')
-    .replace(/ (.)$/, ' ($1)');
+  }).format(new Date(iso));
+  // 한국어는 요일을 괄호로: "12월 5일 (목)". 다른 언어는 Intl 형식 그대로 ("Thu, December 5")
+  return LANGUAGE === 'ko'
+    ? text.replace(/\s*\((.)\)|\s(.)요일$/, ' ($1$2)').replace(/ (.)$/, ' ($1)')
+    : text;
 }
 
 /** "오후 3:20" */

@@ -483,6 +483,9 @@ export function reduceEvent(w: WorkspaceState, e: WeaveEvent): WorkspaceState {
         : e.data.user;
       return { ...w, users: { ...w.users, [user.id]: user } };
     }
+    case 'me.updated':
+      // UX-07 본인 설정(화면 언어)은 워크스페이스 상태가 아니다. socket.ts가 세션(me.locale)에 반영한다
+      return w;
   }
 }
 

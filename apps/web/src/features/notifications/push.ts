@@ -1,6 +1,7 @@
 import type { VapidKeyResponse } from '@weave/shared';
 import { api } from '../../api/client';
 import { appPath } from '../../lib/basePath';
+import { LANGUAGE } from '../../i18n';
 
 // NOTI-04 Web Push. 열린 탭이 하나도 없을 때 서버가 PushProvider로 보낸다(04 §8.5 4단계).
 // 서비스 워커는 기준 경로(BASE_PATH) 아래 `sw.js`, 범위도 기준 경로다 → 하위 경로 배포에서도 다른 앱과 겹치지 않는다
@@ -20,7 +21,10 @@ function urlBase64ToUint8Array(b64: string): Uint8Array<ArrayBuffer> {
 }
 
 async function registration(): Promise<ServiceWorkerRegistration> {
-  return navigator.serviceWorker.register(appPath('/sw.js'), { scope: appPath('/') });
+  // UX-07 서비스 워커가 쓰는 대체 문구의 언어 (언어를 바꾸면 주소가 달라져 새 워커로 바뀐다)
+  return navigator.serviceWorker.register(appPath(`/sw.js?lang=${LANGUAGE}`), {
+    scope: appPath('/'),
+  });
 }
 
 /** 권한이 granted일 때: 구독하고 서버에 등록한다 (같은 endpoint를 다시 보내도 서버가 한 번만 둔다) */

@@ -180,7 +180,7 @@ export const SearchBar = forwardRef<SearchBarHandle, { wid: string; shortcut: st
 
     return (
       <div
-        className="relative w-full max-w-[560px]"
+        className="relative min-w-0 max-w-[560px] flex-1"
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
         }}

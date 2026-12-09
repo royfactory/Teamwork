@@ -1,5 +1,6 @@
 import type { QuickSwitchItem, SidebarChannelDto, UserDto } from '@weave/shared';
 import { bestScore } from './fuzzy';
+import { LOCALE } from '../i18n';
 
 // SRCH-03 빠른 전환기: 사이드바 데이터로 먼저(100ms 안) 매칭하고 서버 결과로 보강한다.
 // 최근 방문은 이 기기(localStorage)에만 둔다 (backend 결정 6)
@@ -88,7 +89,7 @@ export function rankSwitch(
         rank(a.e) - rank(b.e) ||
         Number(b.e.kind === 'channel' && b.e.channel.hasUnread) -
           Number(a.e.kind === 'channel' && a.e.channel.hasUnread) ||
-        a.e.label.localeCompare(b.e.label, 'ko'),
+        a.e.label.localeCompare(b.e.label, LOCALE),
     )
     .slice(0, limit)
     .map((x) => x.e);

@@ -11,6 +11,8 @@ export interface MessageCtx {
   users: Record<string, WsUser>;
   channels: Record<string, SidebarChannelDto>;
   isMember: boolean;
+  /** CH-06 읽기 전용 DM: 리액션 추가·편집을 숨긴다(내 리액션 취소·삭제는 된다) */
+  readOnly: boolean;
   /** THR-01 스레드 패널 열기 */
   openThread: (rootId: string) => void;
   /** MSG-07 리액션 토글 */

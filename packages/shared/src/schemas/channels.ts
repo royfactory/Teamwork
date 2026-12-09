@@ -4,6 +4,13 @@ import { LIMITS } from '../constants/limits.js';
 export const ChannelType = z.enum(['public', 'private', 'dm', 'group_dm']);
 export type ChannelType = z.infer<typeof ChannelType>;
 
+/**
+ * CH-06 1:1 DM이 읽기 전용인 이유 (08 D-CH06). 상대가 비활성화(ADM-02)됐거나 워크스페이스를 나갔다(WS-06).
+ * 읽기·내 메시지 삭제·리액션 취소는 되고, 보내기·답글·편집·리액션 추가·첨부는 CONVERSATION_READ_ONLY(403)
+ */
+export const ConversationReadOnlyReason = z.enum(['peer_deactivated', 'peer_left']);
+export type ConversationReadOnlyReason = z.infer<typeof ConversationReadOnlyReason>;
+
 export const ChannelDto = z.object({
   id: z.uuid(),
   workspaceId: z.uuid(),
@@ -19,6 +26,11 @@ export const ChannelDto = z.object({
   lastMessageAt: z.iso.datetime().nullable(),
   /** DM/그룹 DM의 멤버 (사이드바 표시용). 채널이면 null */
   dmUserIds: z.array(z.uuid()).nullable(),
+  /**
+   * CH-06 읽기 전용 1:1 DM이면 이유, 아니면 null (채널·그룹 DM·나에게 보내기는 항상 null). 보관(archivedAt)과는 별개.
+   * 서버는 항상 채워 보낸다. optional은 클라이언트 테스트 고정값 호환용 — 없으면 null로 본다
+   */
+  readOnlyReason: ConversationReadOnlyReason.nullable().optional(),
 });
 export type ChannelDto = z.infer<typeof ChannelDto>;
 

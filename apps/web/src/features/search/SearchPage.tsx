@@ -89,70 +89,77 @@ export default function SearchPage() {
 
   return (
     <section aria-labelledby="search-title" className="flex min-h-0 flex-1 flex-col">
-      <header className="shrink-0 border-b border-line px-5 pt-4">
-        <h2 id="search-title" className="text-lg font-bold text-fg">
-          {q ? t('search.titleFor', { q }) : t('search.title')}
-        </h2>
-        <Tabs value={tab} onValueChange={(v) => set({ tab: v === 'messages' ? null : v })}>
-          <TabsList label={t('search.tabs')} className="mt-2 border-b-0">
+      {/* 탭 목록과 내용이 같은 Tabs 아래 있어야 aria-controls가 실제 패널을 가리킨다 (UX-06 axe) */}
+      <Tabs
+        value={tab}
+        onValueChange={(v) => set({ tab: v === 'messages' ? null : v })}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        <header className="shrink-0 border-b border-line px-5 pt-4 max-md:px-3">
+          <h2 id="search-title" className="text-lg font-bold text-fg">
+            {q ? t('search.titleFor', { q }) : t('search.title')}
+          </h2>
+          <TabsList label={t('search.tabs')} className="mt-2 shadow-none">
             {TABS.map((k) => (
               <TabsTrigger key={k} value={k}>
                 {t(`search.tab.${k}`)}
               </TabsTrigger>
             ))}
           </TabsList>
-        </Tabs>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {!q ? (
-          <p className="text-sm text-fg-muted">{t('search.enterQuery')}</p>
-        ) : (
-          <Tabs value={tab}>
-            <TabsContent value="messages" className="pt-0">
-              <SearchFilters
-                wid={wid}
-                query={q}
-                resolved={resolved}
-                onChange={(next) => set({ q: next || null })}
-              />
-              <div className="my-3 flex items-center justify-end">
-                <Select
-                  label={t('search.sort')}
-                  hideLabel
-                  value={sort}
-                  onChange={(e) => set({ sort: e.target.value === 'recent' ? 'recent' : null })}
-                  options={[
-                    { value: 'relevance', label: t('search.sortRelevance') },
-                    { value: 'recent', label: t('search.sortRecent') },
-                  ]}
-                />
-              </div>
-              {tab === 'messages' && (
-                <MessageResults
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 max-md:px-3">
+          {!q ? (
+            <TabsContent value={tab} className="pt-0">
+              <p className="text-sm text-fg-muted">{t('search.enterQuery')}</p>
+            </TabsContent>
+          ) : (
+            <>
+              <TabsContent value="messages" className="pt-0">
+                <SearchFilters
                   wid={wid}
-                  q={q}
-                  sort={sort}
-                  path={`${base}/messages?q=${enc}&sort=${sort}`}
-                  onClearFilters={(next) => set({ q: next })}
+                  query={q}
+                  resolved={resolved}
+                  onChange={(next) => set({ q: next || null })}
                 />
-              )}
-            </TabsContent>
-            <TabsContent value="files" className="pt-0">
-              {tab === 'files' && <FileResults wid={wid} q={q} path={`${base}/files?q=${enc}`} />}
-            </TabsContent>
-            <TabsContent value="channels" className="pt-0">
-              {tab === 'channels' && (
-                <ChannelResults wid={wid} q={q} path={`${base}/channels?q=${enc}`} />
-              )}
-            </TabsContent>
-            <TabsContent value="people" className="pt-0">
-              {tab === 'people' && (
-                <PeopleResults wid={wid} q={q} path={`${base}/people?q=${enc}`} />
-              )}
-            </TabsContent>
-          </Tabs>
-        )}
-      </div>
+                <div className="my-3 flex items-center justify-end">
+                  <Select
+                    label={t('search.sort')}
+                    hideLabel
+                    value={sort}
+                    onChange={(e) => set({ sort: e.target.value === 'recent' ? 'recent' : null })}
+                    options={[
+                      { value: 'relevance', label: t('search.sortRelevance') },
+                      { value: 'recent', label: t('search.sortRecent') },
+                    ]}
+                  />
+                </div>
+                {tab === 'messages' && (
+                  <MessageResults
+                    wid={wid}
+                    q={q}
+                    sort={sort}
+                    path={`${base}/messages?q=${enc}&sort=${sort}`}
+                    onClearFilters={(next) => set({ q: next })}
+                  />
+                )}
+              </TabsContent>
+              <TabsContent value="files" className="pt-0">
+                {tab === 'files' && <FileResults wid={wid} q={q} path={`${base}/files?q=${enc}`} />}
+              </TabsContent>
+              <TabsContent value="channels" className="pt-0">
+                {tab === 'channels' && (
+                  <ChannelResults wid={wid} q={q} path={`${base}/channels?q=${enc}`} />
+                )}
+              </TabsContent>
+              <TabsContent value="people" className="pt-0">
+                {tab === 'people' && (
+                  <PeopleResults wid={wid} q={q} path={`${base}/people?q=${enc}`} />
+                )}
+              </TabsContent>
+            </>
+          )}
+        </div>
+      </Tabs>
     </section>
   );
 }

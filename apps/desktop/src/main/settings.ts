@@ -1,5 +1,6 @@
 import {
   DEFAULT_DESKTOP_SETTINGS,
+  DesktopLanguage,
   DesktopSettings,
   type UpdateDesktopSettingsArgs,
 } from '@weave/shared';
@@ -20,4 +21,19 @@ export function applySettingsUpdate(
   patch: UpdateDesktopSettingsArgs,
 ): DesktopSettings {
   return DesktopSettings.parse({ ...current, ...patch });
+}
+
+/** UX-07 settings.json의 `language`(웹이 마지막으로 알려 준 셸 언어). 없거나 잘못되면 null → OS 언어 */
+export function parseStoredLanguage(raw: unknown): DesktopLanguage | null {
+  const v = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).language : undefined;
+  const r = DesktopLanguage.safeParse(v);
+  return r.success ? r.data : null;
+}
+
+/** settings.json에 쓰는 모양. language는 셸 내부 값이라 getSettings(DesktopSettings)에는 싣지 않는다 */
+export function serializeSettings(
+  settings: DesktopSettings,
+  language: DesktopLanguage | null,
+): Record<string, unknown> {
+  return language ? { ...settings, language } : { ...settings };
 }

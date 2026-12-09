@@ -77,7 +77,10 @@ export function SidebarItem({
         active && 'font-bold',
       )}
     >
-      <span className="flex size-4 shrink-0 items-center justify-center opacity-80">{icon}</span>
+      {/* 아이콘(svg)만 흐리게. 아바타 이니셜까지 흐리면 대비가 4.5:1 아래로 떨어진다 (UX-06 axe) */}
+      <span className="flex size-4 shrink-0 items-center justify-center [&>svg]:opacity-80">
+        {icon}
+      </span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {statusEmoji && (
         <span aria-hidden className="shrink-0 text-xs leading-none">

@@ -31,12 +31,12 @@ export default function AdminPage() {
     );
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <header className="flex h-14 shrink-0 items-center border-b border-line px-6">
+      <header className="flex h-14 shrink-0 items-center border-b border-line px-6 max-md:px-3">
         <h2 className="text-lg font-bold text-fg">
           {t('admin.title', { name: ws.workspace.name })}
         </h2>
       </header>
-      <div className="w-full max-w-5xl px-6 py-4">
+      <div className="w-full max-w-5xl px-6 py-4 max-md:px-3">
         <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
           <TabsList label={t('admin.tabs')}>
             <TabsTrigger value="members">{t('admin.members')}</TabsTrigger>

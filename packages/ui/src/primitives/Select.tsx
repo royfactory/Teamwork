@@ -4,6 +4,8 @@ import { cn } from '../cn.js';
 export interface SelectOption {
   value: string;
   label: string;
+  /** 보기 글자의 언어가 화면 언어와 다를 때 (예: 언어 고르기의 "English") → 스크린리더가 그 언어로 읽는다 */
+  lang?: string;
 }
 export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   label: string;
@@ -33,7 +35,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
         {...rest}
       >
         {options.map((o) => (
-          <option key={o.value} value={o.value}>
+          <option key={o.value} value={o.value} lang={o.lang}>
             {o.label}
           </option>
         ))}

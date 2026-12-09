@@ -1,7 +1,7 @@
 # 데이터베이스 설계 (ERD)
 
 > 기준 문서: [03-requirements.md](./03-requirements.md), [04-architecture.md](./04-architecture.md) §5
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, ADM 점검) · 상태: **초안 (v0.4)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, ADM 점검, UX 단계 점검: `users.locale`·0014) · 상태: **초안 (v0.5)**
 > DB: PostgreSQL 17 + 확장 `pg_bigm`, `citext` · ORM: Drizzle (`packages/db`)
 
 ---
@@ -109,7 +109,7 @@ erDiagram
 | display_name | text | NULL, ≤80자 | 표시 이름. NULL이면 name을 쓴다 |
 | title | text | NULL, ≤100자 | 직함 |
 | timezone | text | NOT NULL, 기본값 `'Asia/Seoul'` | IANA 이름 |
-| locale | text | NOT NULL, 기본값 `'ko'` | UX-07 |
+| locale | text | NULL, CHECK (`'ko'`,`'en'`), 기본값 `'ko'` | UX-07 화면 언어. NULL = 브라우저 언어를 따른다(사용자가 고름). `PATCH /me`로 바꾸고 본인에게만 보인다(`MeDto`). 서버가 쓰는 곳(Web Push 일반 문구)은 NULL이면 한국어 (0014) |
 | avatar_key | text | NULL | 스토리지 키 접두어 `users/{uid}/avatar/v{버전}`. 그 아래 32/72/192.webp |
 | avatar_version | int | NOT NULL, 기본값 0 | AUTH-06 아바타를 바꾸거나 지울 때마다 +1. URL 경로에 들어가 캐시를 무효화한다 (0009) |
 | status_emoji | text | NULL | PRES-03 |
@@ -531,7 +531,7 @@ CREATE TABLE events ( ... , PRIMARY KEY (workspace_id, seq, created_at) )
 CREATE INDEX ix_events_unpublished ON events (created_at) WHERE published_at IS NULL;
 ```
 - 커서 이후 이벤트를 다시 보내는 쿼리(04 §7.5): `WHERE workspace_id = $1 AND seq > $2 ORDER BY seq LIMIT 10001`. 결과가 10,001건이면 `resync_required`를 보낸다.
-- 개인 이벤트(`read_state.updated`, `draft.updated`)도 해당 워크스페이스 스트림에 기록한다. 이렇게 해야 재연결할 때 함께 복구된다.
+- 개인 이벤트(`read_state.updated`, `draft.updated`, `me.updated`)도 해당 워크스페이스 스트림에 기록한다. 이렇게 해야 재연결할 때 함께 복구된다.
 - 워크스페이스에 속하지 않는 이벤트(`session.revoked`)는 기록하지 않고 Redis `user:{id}`로만 보낸다.
 
 ---
@@ -696,7 +696,7 @@ DELETE FROM mention_inbox
 - 운영 DB에 인덱스를 추가할 때는 `CREATE INDEX CONCURRENTLY`를 쓴다(별도 마이그레이션, 트랜잭션 밖에서 실행).
 - 시드(`pnpm db:seed`): 사용자 30명, 워크스페이스 2개, 대화방 24개(채널 14개(워크스페이스별 `#general` 포함, 비공개 3개) + DM 8개(나에게 보내기 포함) + 그룹 DM 2개), 메시지 약 1만 건(스레드, 리액션, 파일 메타데이터, 멘션 포함). 고정 난수라 매번 같은 데이터가 나온다. 부하 테스트용 시드(`pnpm db:seed:load`)는 메시지 100만 건이고 약 5분 걸린다.
 - **구현 결과 (2026-12-08)**: 마이그레이션은 `0000_extensions`(직접) → `0001_init`(Drizzle Kit) → `0002_search_events`(직접: pg_bigm GIN 3개, COALESCE UNIQUE 2개, `events` 파티션, `weave_ensure_event_partitions()`/`weave_drop_old_event_partitions()` 함수). 파티션을 미리 못 만든 경우에 대비해 `events_default` 파티션을 안전망으로 둔다.
-- **현재 마이그레이션 (2026-12-09, 14개)**: M1 `0000`~`0003`(세션 갱신 유예) · M2 `0004_m2_threads_reactions_activity`, `0005_m2_backfill_partial_indexes`, `0006_jobs_mail_invite`, `0007_mention_notified_jobs_dead`, `0008_backfill_mentions_notified` · M3 `0009_m3_files_push_avatar_jobs`, `0010_m3_keyword_len_check`, `0011_m3_user_level_files_jobs`(아바타 원본·`avatar.process`의 `workspace_id` NULL 허용), `0012_jobs_notify_push` · ADM `0013_adm_workspace_icon`(`workspaces.icon_version`, `files.purpose='workspace_icon'`, `jobs.kind='workspace_icon.process'`).
+- **현재 마이그레이션 (2026-12-09, 15개)**: M1 `0000`~`0003`(세션 갱신 유예) · M2 `0004_m2_threads_reactions_activity`, `0005_m2_backfill_partial_indexes`, `0006_jobs_mail_invite`, `0007_mention_notified_jobs_dead`, `0008_backfill_mentions_notified` · M3 `0009_m3_files_push_avatar_jobs`, `0010_m3_keyword_len_check`, `0011_m3_user_level_files_jobs`(아바타 원본·`avatar.process`의 `workspace_id` NULL 허용), `0012_jobs_notify_push` · ADM `0013_adm_workspace_icon`(`workspaces.icon_version`, `files.purpose='workspace_icon'`, `jobs.kind='workspace_icon.process'`) · UX-07 `0014_ux07_users_locale`(`users.locale` NULL 허용 + CHECK `users_locale`, `NOT VALID` 뒤 `VALIDATE`, 목록 밖 값은 `en%`→`en`·`ko%`→`ko`·그 밖 NULL로 정리).
 - **검색 성능 기준선** (메시지 100만 건, 로컬 Docker, 캐시가 데워진 상태, 05 §4.5 쿼리 그대로): 흔한 검색어(워크스페이스의 약 5%가 일치) 관련도순 260ms · 최신순 135ms, 드문 검색어 179ms, 결과 없음 14ms. SRCH-01 목표(p95 1초)를 만족한다. 시드 문장 종류가 적어 실제 분포와 다르므로 운영 데이터로 다시 잰다.
 - **M4 QA 측정 (2026-12-09, `tests/e2e/specs/perf/srch01.spec.ts`, 메시지 1,000,014건)**: p95 647ms(M3 649ms), 관련도순 "배포" p95 681ms(M3 815ms). 결과가 많은 검색어가 여전히 가장 느리다(04 §8.4, 00 열린 질문).
 

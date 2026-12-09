@@ -21,7 +21,8 @@ const TEXT: Record<'ko' | 'en', Record<NotificationKind, string>> = {
   },
 };
 
-export function genericNotificationText(kind: NotificationKind, locale: string): string {
-  const lang = locale.toLowerCase().startsWith('en') ? 'en' : 'ko';
+/** locale은 users.locale. null(UX-07 브라우저 따르기)이면 서버는 브라우저 언어를 모르므로 기본 한국어 */
+export function genericNotificationText(kind: NotificationKind, locale: string | null): string {
+  const lang = locale?.toLowerCase().startsWith('en') ? 'en' : 'ko';
   return TEXT[lang][kind];
 }

@@ -17,7 +17,12 @@ import { limitWrite } from '../../common/rate-limit/rate-limit.js';
 import { ZodPipe } from '../../common/validation/zod.pipe.js';
 import { readPresence, setManualAway, signalPresence } from '../../realtime/presence/presence.js';
 import { Publisher } from '../../realtime/publisher/publisher.js';
-import { emitUserUpdated, isValidTimezone, TIMEZONE_MANUAL_KEY } from './timezone.js';
+import {
+  emitMeUpdated,
+  emitUserUpdated,
+  isValidTimezone,
+  TIMEZONE_MANUAL_KEY,
+} from './timezone.js';
 import { toMeDto } from './user.mapper.js';
 
 @Controller('me')
@@ -35,7 +40,10 @@ export class MeController {
     return toMeDto(u);
   }
 
-  /** AUTH-06 프로필 편집 → 같은 워크스페이스 멤버에게 실시간 반영 (user.updated) */
+  /**
+   * AUTH-06 프로필 편집 → 같은 워크스페이스 멤버에게 실시간 반영 (user.updated).
+   * UX-07 locale은 본인 전용: 값이 바뀌면 본인의 다른 기기에만 me.updated. locale만 바꾸면 user.updated는 내지 않는다
+   */
   @Patch()
   async update(
     @CurrentUser() me: AuthUser,
@@ -45,7 +53,16 @@ export class MeController {
     if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
       throw new DomainError('VALIDATION_FAILED', '알 수 없는 시간대입니다');
     }
+    const profileChanged = Object.keys(body).some((k) => k !== 'locale');
     const { result } = await this.publisher.run(async (tx, events) => {
+      const [before] =
+        body.locale !== undefined
+          ? await tx
+              .select({ locale: users.locale })
+              .from(users)
+              .where(eq(users.id, me.userId))
+              .for('update')
+          : [];
       const [u] = await tx
         .update(users)
         .set({
@@ -62,7 +79,8 @@ export class MeController {
         .where(eq(users.id, me.userId))
         .returning();
       if (!u) throw new DomainError('UNAUTHENTICATED');
-      await emitUserUpdated(tx, events, u);
+      if (profileChanged) await emitUserUpdated(tx, events, u);
+      if (before && before.locale !== u.locale) await emitMeUpdated(tx, events, u);
       return u;
     });
     return toMeDto(result);

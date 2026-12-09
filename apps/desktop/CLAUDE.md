@@ -25,10 +25,10 @@ src/main/
   permissions.ts     권한 요청 기본 거부   devices.ts  장치 선택 항상 취소
   ipc-guard.ts       브리지 IPC: 보낸 프레임 확인 + Zod 검증
   badge.ts           뱃지·깜빡임 규칙       icons.ts    앱·트레이·뱃지 아이콘을 코드로 그림 (임시)
-  window-state.ts    창 크기·위치 기억      settings.ts 기기별 셸 설정 (자동 실행, 트레이에 남기, 깜빡임)
+  window-state.ts    창 크기·위치 기억      settings.ts 기기별 셸 설정 (자동 실행, 트레이에 남기, 깜빡임, 셸 언어 UX-07)
   lifecycle.ts       창 닫기, 실행 인자 딥링크, 딥링크 대기열, 업데이트 주기
   menu.ts            표준 메뉴·단축키       updater.ts  electron-updater (generic 피드)
-  i18n.ts            셸이 직접 그리는 문자열 (메뉴, 트레이, 대화상자)
+  i18n.ts            셸이 직접 그리는 문자열 (메뉴, 트레이, 대화상자). 언어는 웹 setLanguage → 저장값 → OS 언어 (UX-07)
   *.test.ts          단위 테스트 (security, contents-guard, shell, review, design-review)
 src/preload/preload.ts  contextBridge.exposeInMainWorld('weaveDesktop', …)
 e2e/                 desktop.spec.ts(가짜 웹 fixture-server.ts) · real-web.spec.ts(실제 개발 웹)

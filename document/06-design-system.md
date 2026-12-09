@@ -2,7 +2,7 @@
 
 > 기준 문서: [03-requirements.md](./03-requirements.md) §15 UX, [04-architecture.md](./04-architecture.md) §4 (`packages/ui`, `packages/config`)
 > 브랜드 참고: 세아상역 CI 및 기업 사이트 <https://www.sae-a.com> (2026-12-08 확인)
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M4 점검, ADM 점검) · 상태: **초안 (v0.3)**. v0.2에서 브랜드 기준색을 CI 블루로 바꾸고 회사 로고 사용 규정을 추가했다.
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M4 점검, ADM 점검, UX 단계 점검: 중단점·글꼴 호스팅·줄바꿈·복수형) · 상태: **초안 (v0.4)**. v0.2에서 브랜드 기준색을 CI 블루로 바꾸고 회사 로고 사용 규정을 추가했다.
 
 ---
 
@@ -22,7 +22,7 @@ CI 로고 이미지는 픽셀을 분석했고, 사이트 색과 글꼴은 HTML�
 | 섹션 배경 | `#F4F5F0` (웜 오프화이트) | 주요 섹션 배경 |
 | 그라데이션 | `#184341` (딥 파인 그린) | `--color-gradient-start/stop` |
 | 본문 텍스트 | `#737373` / `#7A7A7A` | 본문 색 |
-| 글꼴 | **Pretendard** (`pretendard`, `pretendard-bold` 700, `pretendard-black` 900) | 본문 400 / 제목 700 / 디스플레이 900. jsDelivr `pretendard@v1.3.8` |
+| 글꼴 | **Pretendard** (`pretendard`, `pretendard-bold` 700, `pretendard-black` 900) | 본문 400 / 제목 700 / 디스플레이 900. 회사 사이트는 jsDelivr `pretendard@v1.3.8`을 쓴다. 앱은 CDN 없이 `pretendard@1.3.9`를 직접 호스팅한다(§3.1) |
 | 타이포 스케일 | 본문 19px·행간 1.73 / h1 52px·1.15 / h2 42px·1.2·자간 -0.2px | 마케팅 사이트 기준 |
 | 모서리 | 카드 20px, 활성 pill 25px | `.lqd-lp`, 페이지네이션 |
 | 톤 | "Trustworthy · Operation Excellence · Partnership Alignment", "WEAR SAE-A, SHARE SAE-A", "Making the World Beautiful Through the Dream of Textiles" | 신뢰, 정돈, 협업, 섬유 |
@@ -252,9 +252,13 @@ CI 로고 이미지는 픽셀을 분석했고, 사이트 색과 글꼴은 HTML�
 --font-mono: "JetBrains Mono", D2Coding, ui-monospace, Menlo, Consolas, monospace;
 ```
 - **글꼴 파일은 직접 호스팅한다**(`apps/web/public/fonts`). CDN을 쓰지 않는 이유는 사내망과 데스크톱 오프라인 환경에서도 같은 글꼴을 보장하기 위해서다.
-  - 현황(2026-12-09): 아직 글꼴 파일을 넣지 않아 웹은 시스템 글꼴(Apple SD Gothic Neo, Malgun Gothic)로 보인다. 넣을 시점은 00 열린 질문. 설계서 PDF는 `tools/docs-pdf`가 Pretendard를 따로 쓴다.
-- 다이나믹 서브셋(`pretendard-dynamic-subset`)을 써서 첫 로딩 용량을 줄인다. `font-display: swap`.
-- 한글 본문은 `word-break: keep-all`(단어 단위 줄바꿈)로 하고, URL 같은 긴 문자열은 `overflow-wrap: anywhere`로 처리한다.
+  - 현황(2026-12-09, UX 단계): **Pretendard Variable을 직접 호스팅한다.** 출처는 npm `pretendard@1.3.9`(무결성 sha512 확인, GitHub `orioncactus/pretendard`)의 `dist/web/variable/` → `apps/web/public/fonts/pretendard/`(`pretendardvariable-dynamic-subset.css` + `woff2-dynamic-subset/` 92조각, 약 3.1MB). 라이선스 SIL OFL 1.1 원문은 같은 폴더 `LICENSE.txt`. 파일은 손으로 고치지 않는다(prettier 제외).
+  - `index.html`이 CSS를 `<link href="/fonts/pretendard/…">`로 불러온다. 빌드할 때 Vite가 `base`(`WEAVE_PUBLIC_BASE_PATH`)를 앞에 붙이고(예 `/code/ports/5180/fonts/…`), CSS 안의 글꼴 주소는 CSS 파일 기준 상대 경로(`./woff2-dynamic-subset/…`)라 하위 경로 서빙에서도 그대로 동작한다. CSP `font-src 'self'`, `style-src 'self'`로 충분하다(외부 origin 없음).
+  - 미리 받기(preload)는 가장 자주 쓰는 두 조각만: `[91]`(라틴 기본 + 빈도 최상위 한글)과 `[90]`(그다음 빈도 한글), 합계 약 59KB. 나머지는 화면에 나온 글자에 맞춰 브라우저가 받는다.
+  - JetBrains Mono·D2Coding(코드)은 아직 넣지 않았다 → 시스템 고정폭 글꼴로 대체(`--font-mono` 폴백). 설계서 PDF는 `tools/docs-pdf`가 Pretendard를 따로 쓴다.
+- 다이나믹 서브셋(`pretendard-dynamic-subset`)을 써서 첫 로딩 용량을 줄인다. `font-display: swap`(패키지 CSS에 들어 있다).
+- 한글 본문은 `word-break: keep-all`(단어 단위 줄바꿈)로 한다. 앱 전체(`body`)는 `overflow-wrap: break-word`라 탭·버튼·뱃지 이름이 단어 중간에서 끊기지 않는다. URL·파일 이름처럼 긴 문자열이 들어가는 메시지 본문(렌더러)·작성기·검색 결과 본문만 `overflow-wrap: anywhere`. 탭 목록은 줄바꿈 대신 가로 스크롤(UX-04)
+- 문구와 언어(UX-07): 모든 화면 문구는 `ko.json`·`en.json` 키다(같은 키를 모두 가진다, `locales.test.ts`). 영어는 한국어보다 길어지므로 버튼·탭·뱃지는 고정 폭을 두지 않고 위 줄바꿈 규칙을 따른다. 수가 들어가는 문구는 **복수형 키**로 쓴다: 영어 `키_one`("{count} mention")·`키_other`("{count} mentions"), 한국어는 `키_other` 하나("멘션 {count}개"). 복수형 키와 같은 이름의 일반 키를 함께 두지 않는다
 
 ### 3.2 타입 스케일 (앱)
 | 토큰 | 크기 / 행간 | 굵기 | 자간 | 용도 |
@@ -291,7 +295,12 @@ CI 로고 이미지는 픽셀을 분석했고, 사이트 색과 글꼴은 HTML�
 └──────┴───────────────┴────────────────────────────────┴──────────────────┘
 상단 바 44: 뒤로/앞으로, 전역 검색창(최대 640, 가운데 정렬), 도움말, 내 아바타
 ```
-- 768px 미만에서는 레일과 사이드바를 합쳐 왼쪽 드로어로, 우측 패널은 전체 화면 시트로 바꾼다(UX-04).
+- **중단점(UX-04): 768px 미만**(`(max-width: 767.98px)`, Tailwind `max-md:`와 같다. 상수 `NARROW_QUERY`, `packages/ui` `useMediaQuery`). 이 너비에서는
+  - 레일과 사이드바를 합쳐 **왼쪽 드로어**(328px = 68 + 260, 나머지는 `bg-rail/60` 배경)로 연다. 상단 바 왼쪽 햄버거 버튼(`aria-expanded`)으로 열고, Esc·배경 누르기·사이드바 머리글의 닫기 버튼으로 닫는다. 대화방을 고르거나(주소가 바뀜) 드로어에서 대화상자를 열면 닫는다
+  - 우측 패널(스레드)은 **전체 화면 시트**다. 머리글 왼쪽에 뒤로 버튼(닫기 X 대신), Esc로도 닫는다. 프로필은 팝오버, 채널 정보는 모달, 검색 필터는 줄바꿈되는 칩 + 팝오버라 따로 바꾸지 않는다
+  - 두 오버레이 모두 `useModalLayer`(`packages/ui`)를 쓴다: 뒤 화면 `inert`(낭독 영역 `role=status/alert`는 남김), Tab 포커스 가두기, IME 조합 중 Esc 무시, 닫으면 연 요소로 포커스 복귀
+  - 앱 높이는 `h-app` = `var(--app-height, 100dvh)`. `--app-height`는 `visualViewport` 높이(핀치 확대 중 제외)라 모바일 키보드가 올라와도 작성기가 보인다. viewport 메타 `interactive-widget=resizes-content`
+  - 관리 화면 멤버 표는 표 영역 안에서 가로로 스크롤한다(최소 640px, 영역은 Tab으로 포커스 가능). 모달은 원래대로 `calc(100vw - 32px)`
 - 메시지 본문 최대 폭: 제한하지 않는다. 다만 이미지와 파일 카드는 최대 480px.
 
 ### 4.3 모서리
@@ -341,7 +350,7 @@ CI 로고 이미지는 픽셀을 분석했고, 사이트 색과 글꼴은 HTML�
 | **Input / Textarea** | `md 36` · 앞뒤 아이콘 | focus(테두리 blue-600 + 포커스 링) / error(red-600 + 메시지) / disabled | 라벨은 위, 도움말과 오류는 아래 |
 | **Select / Combobox** | 단일 / 다중(칩) | | 멤버 추가, 필터 (SRCH-02) |
 | **Checkbox / Radio / Switch** | | | 알림 설정 (NOTI-03) |
-| **Avatar** | 20 / 24 / 32 / 36 / 72 / 192 · 원형 | 이미지 / 이니셜(배경은 사용자 ID로 6색 중 결정) | 6색: ink-500, blue-600, pine-500, `#8E5BB8`, `#B5502F`, `#627525` (흰 이니셜 대비 5.43 / 4.70 / 5.39 / 4.84 / 5.06 / 5.13, 모두 AA) |
+| **Avatar** | 20 / 24 / 32 / 36 / 72 / 192 · 원형 | 이미지 / 이니셜(배경은 사용자 ID로 6색 중 결정). 이니셜은 장식이라 글자 노드가 아니라 CSS `::before`(`data-initials`)로 그리고 `aria-hidden`(이름은 옆 글자나 버튼 이름이 읽는다. 선택·복사·낭독에 이니셜이 섞이지 않는다) | 6색: ink-500, blue-600, pine-500, `#8E5BB8`, `#B5502F`, `#627525` (흰 이니셜 대비 5.43 / 4.70 / 5.39 / 4.84 / 5.06 / 5.13, 모두 AA) |
 | **PresenceDot** | 8 / 10 / 12 | online(채움) / away(테두리만) / dnd(달) / offline(숨김) | 아바타 우하단, 배경색 테두리 2px. 사이드바 DM 링크 안에서는 장식(이름이 상태에 따라 바뀌지 않게), 프로필 카드에서 문구로 읽는다. dnd는 NOTI-05(M3). 자리 비움 원의 안쪽과 테두리는 놓인 면(canvas·sidebar·rail) 색이라 어느 면에서도 빈 원으로 보인다 |
 | **Badge** | `mention`(red), `count`(ink-600), `dot` | 99+ 표시 (NOTI-01) | `radius-full`, `caption` 700. 보이는 숫자는 `aria-hidden`이고 문구("멘션 3개")를 sr-only로 읽는다. 바깥 링크 이름에 이미 있으면 문구를 생략한다. 개수를 모르는 안 읽음(DM)은 `dot`. **관리 화면 역할·상태 라벨**(ADM-01·02): 관리자·소유자는 `radius-full` + `bg.mention` + `text.link` `caption` 700(대비 라이트 6.00 / 다크 6.78), 비활성화됨·나감은 `border.strong` 1px 테두리 + `text.secondary` `caption` 600(테두리 대비 3:1 이상), 일반 멤버·활성은 라벨 없이 본문 글자. 지금은 `MembersPanel.tsx` 안의 span이다 — 두 번째 쓰는 곳이 생기면 Badge `label` 변형으로 옮긴다 |
 | **Tooltip** | | 지연 400ms | ink-900 배경, 흰 `caption` |
@@ -498,6 +507,8 @@ export default {
 - [ ] 모달은 포커스를 안에 가두고, `Esc`로 닫히며, 닫으면 원래 위치로 포커스가 돌아온다
 - [ ] 200%로 확대해도 가로 스크롤 없이 쓸 수 있다
 - [x] 아바타 이니셜 6색의 흰 텍스트 대비 검증 완료 (§5.1, 최소 4.84)
+
+> **UX 단계 점검 결과 (2026-12-09)**: 주요 화면을 axe-core(WCAG 2.1 A·AA)로 검사해 위반 0건(라이트·다크, 360px, 영어, 읽기 전용 DM, `tests/e2e/specs/ux-a11y.spec.ts`). 좁은 화면 오버레이의 포커스 가두기·복귀는 `useModalLayer`(§4.2). 위 항목 중 사람이 봐야 하는 것(실제 스크린리더 청취, 200% 확대, 모바일 기기 키보드)은 아직 확인하지 않았다 → 08 §4.2. 자동 검사로는 각 항목을 하나씩 증명하지 않으므로 체크박스는 그대로 둔다
 
 ---
 

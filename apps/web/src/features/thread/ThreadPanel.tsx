@@ -7,8 +7,17 @@ import type {
   ThreadFollowDto,
   ThreadReadStateDto,
 } from '@weave/shared';
-import { Button, Dialog, IconButton, Spinner } from '@weave/ui';
-import { X } from 'lucide-react';
+import {
+  Button,
+  cn,
+  Dialog,
+  IconButton,
+  NARROW_QUERY,
+  Spinner,
+  useMediaQuery,
+  useModalLayer,
+} from '@weave/ui';
+import { ArrowLeft, Lock, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import { errorText, t } from '../../i18n';
@@ -22,6 +31,7 @@ import { useMessageCtxValue } from '../channel/useMessageCtxValue';
 import { displayName } from '../../lib/names';
 import { useSend } from '../channel/useSend';
 import { appUrl } from '../../lib/basePath';
+import { noteReadOnlyError, readOnlyNotice, readOnlyReasonOf } from '../../lib/readOnly';
 
 const ComposerBox = lazy(() =>
   import('../channel/ComposerBox').then((m) => ({ default: m.ComposerBox })),
@@ -57,6 +67,11 @@ export function ThreadPanel({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  // UX-04 768px 미만: 전체 화면 시트. 뒤 화면은 inert, Tab은 패널 안에서 돈다.
+  // Esc·포커스 복귀는 패널이 직접 처리한다(아래). 이 훅이 먼저 정리되어야(inert 해제) 복귀가 된다
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const panel = useRef<HTMLElement>(null);
+  useModalLayer(panel, { active: narrow, initialFocus: heading, restoreFocus: false });
   // 닫으면 패널을 연 요소(스레드 답장 버튼, 요약 등)로 포커스를 돌린다
   const opener = useRef<HTMLElement | null>(
     typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null),
@@ -64,12 +79,33 @@ export function ThreadPanel({
   useEffect(
     () => () => {
       const el = opener.current;
-      if (el?.isConnected) el.focus();
+      if (el && el !== document.body && el.isConnected) {
+        el.focus();
+        return;
+      }
+      // 연 요소가 없으면(메시지 링크·주소로 바로 열었을 때) 포커스가 <body>로 가지 않게
+      // 대화방 작성기, 없으면(보관·미리보기·읽기 전용) 대화방 제목으로 옮긴다
+      const composer = document.querySelector<HTMLElement>(
+        `[role="textbox"][aria-label="${t('composer.label')}"]`,
+      );
+      if (composer) {
+        composer.focus();
+        return;
+      }
+      const heading = document.querySelector<HTMLElement>('main section h2');
+      if (heading) {
+        if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
+        heading.focus();
+      }
     },
     [],
   );
   const composer = useRef<Editor | null>(null);
-  const ctx = useMessageCtxValue(wid, { isMember, onError: setNotice });
+  const readOnly = readOnlyReasonOf(channel);
+  const ctx = useMessageCtxValue(wid, { isMember, onError: setNotice, readOnly: !!readOnly });
+  useEffect(() => {
+    if (readOnly) setEditing(null);
+  }, [readOnly]);
   const { send, retry, discard } = useSend(wid, channel.id, me, rootId);
   const allPending = ws.pending[channel.id] ?? EMPTY;
   const pending = useMemo(
@@ -139,7 +175,9 @@ export function ThreadPanel({
   }, [thread?.replies, me, ws.users]);
 
   // 작성기가 없으면(보관·비멤버·삭제된 루트) 제목으로 포커스
-  const canReply = isMember && !channel.archivedAt && !!thread?.root && !thread.root.deletedAt;
+  // CH-06 읽기 전용 DM이면 답글 입력창 대신 안내
+  const canReply =
+    isMember && !channel.archivedAt && !readOnly && !!thread?.root && !thread.root.deletedAt;
   // FILE-01 스레드 패널 전체가 이 스레드 작성기의 드롭 영역
   const drop = useFileDrop(wid, draftKey(channel.id, rootId), canReply);
   useEffect(() => {
@@ -195,10 +233,11 @@ export function ThreadPanel({
         setEditing(null);
         composer.current?.commands.focus();
       } catch (e) {
+        noteReadOnlyError(wid, channel.id, e);
         setNotice(errorText(e));
       }
     },
-    [wid],
+    [wid, channel.id],
   );
   const editDone = useCallback(() => {
     setEditing(null);
@@ -246,8 +285,14 @@ export function ThreadPanel({
   return (
     <MessageContext.Provider value={ctx}>
       <aside
+        ref={panel}
         aria-label={t('thread.title')}
-        className="relative flex w-[400px] shrink-0 flex-col border-l border-line bg-canvas"
+        className={cn(
+          'flex flex-col bg-canvas',
+          narrow
+            ? 'fixed top-0 left-0 z-30 h-app w-full'
+            : 'relative w-[400px] shrink-0 border-l border-line',
+        )}
         {...drop.handlers}
         // 패널 안 Esc는 닫기 (편집 취소·자동완성 닫기처럼 이미 처리한 Esc는 건드리지 않는다)
         onKeyDown={(e) => {
@@ -267,6 +312,14 @@ export function ThreadPanel({
           {announcement}
         </p>
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-subtle px-4">
+          {narrow && (
+            <IconButton
+              label={t('thread.back')}
+              icon={<ArrowLeft size={18} />}
+              size={32}
+              onClick={onClose}
+            />
+          )}
           <div className="min-w-0 flex-1">
             <h2
               ref={heading}
@@ -283,7 +336,9 @@ export function ThreadPanel({
               {following ? t('thread.unfollow') : t('thread.follow')}
             </Button>
           )}
-          <IconButton label={t('thread.close')} icon={<X size={16} />} onClick={onClose} />
+          {!narrow && (
+            <IconButton label={t('thread.close')} icon={<X size={16} />} onClick={onClose} />
+          )}
         </header>
         {notice && (
           <p role="alert" className="bg-highlight px-4 py-2 text-sm text-fg">
@@ -369,6 +424,15 @@ export function ThreadPanel({
             </>
           )}
         </div>
+        {isMember && readOnly && !channel.archivedAt && (
+          <p
+            role="status"
+            className="mx-4 mb-4 flex shrink-0 items-center gap-2 rounded-lg border border-line bg-subtle p-3 text-sm text-fg-muted"
+          >
+            <Lock size={14} aria-hidden className="shrink-0" />
+            {readOnlyNotice(readOnly)}
+          </p>
+        )}
         {canReply && (
           <div className="shrink-0 px-4 pb-4">
             <Suspense fallback={<div className="h-[118px]" />}>

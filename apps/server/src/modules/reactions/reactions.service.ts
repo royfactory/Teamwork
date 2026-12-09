@@ -9,7 +9,11 @@ import { DomainError, notFound } from '../../common/errors/domain-error.js';
 import { DB } from '../../common/infra/tokens.js';
 import { can } from '../../common/permission/policy.js';
 import { Publisher } from '../../realtime/publisher/publisher.js';
-import { findChannel, requireReadable } from '../channels/channel.repo.js';
+import {
+  assertConversationWritable,
+  findChannel,
+  requireReadable,
+} from '../channels/channel.repo.js';
 
 /** notify.reaction 작업 페이로드 (jobs/notify.ts) */
 export interface NotifyReactionJob {
@@ -79,6 +83,8 @@ export class ReactionsService {
       if (!locked || locked.deletedAt) throw notFound();
       const ch = await findChannel(tx, wid, m.channelId);
       if (ch?.archivedAt) throw new DomainError('CHANNEL_ARCHIVED');
+      // CH-06 리액션 추가만 막는다. 취소(remove)는 내 메시지 삭제처럼 허용한다
+      if (ch) await assertConversationWritable(tx, wid, ch);
       const [{ kinds, has }] = (await tx
         .select({
           kinds: sql<number>`count(DISTINCT ${reactions.emoji})::int`,

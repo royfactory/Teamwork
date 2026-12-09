@@ -25,12 +25,14 @@ import {
   DESKTOP_LIMITS,
   DesktopBadgeArgs,
   DesktopDndStateArgs,
+  DesktopSetLanguageArgs,
   DesktopShowNotificationArgs,
   UpdateDesktopSettingsArgs,
   parseDesktopDeepLink,
   type DesktopCommand,
   type DesktopDeepLink,
   type DesktopInfo,
+  type DesktopLanguage,
   type DesktopNotificationTarget,
   type DesktopPlatform,
   type DesktopSettings,
@@ -38,7 +40,7 @@ import {
 import { badgeText, shouldRequestAttention, trayState } from './badge.js';
 import { redactUrl, resolveConfig, type ConfigKey, type ShellConfig } from './config.js';
 import { denyDevicePermission, denyDeviceSelection } from './devices.js';
-import { createTranslator } from './i18n.js';
+import { createTranslator, resolveShellLanguage } from './i18n.js';
 import { drawAppIcon, drawOverlayBadge, drawTrayIcon, encodePng, type Raster } from './icons.js';
 import { guarded, type SenderInfo } from './ipc-guard.js';
 import { DeepLinkQueue, HIDDEN_ARG, decideClose, deepLinkFromArgv } from './lifecycle.js';
@@ -46,7 +48,12 @@ import { buildMenuTemplate, buildTrayMenuTemplate } from './menu.js';
 import { isTrustedSender } from './navigation.js';
 import { guardContents } from './contents-guard.js';
 import { isPermissionAllowed } from './permissions.js';
-import { applySettingsUpdate, parseStoredSettings } from './settings.js';
+import {
+  applySettingsUpdate,
+  parseStoredLanguage,
+  parseStoredSettings,
+  serializeSettings,
+} from './settings.js';
 import { startUpdater, type Updater } from './updater.js';
 import { restoreWindowState, type WindowState } from './window-state.js';
 
@@ -55,6 +62,17 @@ import { restoreWindowState, type WindowState } from './window-state.js';
 declare const __WEAVE_BUILD_CONFIG__: Partial<Record<ConfigKey, string>>;
 
 const E2E = process.env.WEAVE_DESKTOP_E2E === '1' && !app.isPackaged;
+// E2E는 사용자 데이터를 건드리지 않게 따로 둔다
+if (process.env.WEAVE_DESKTOP_USER_DATA && !app.isPackaged)
+  app.setPath('userData', process.env.WEAVE_DESKTOP_USER_DATA);
+/** userData/settings.json. 없거나 깨졌으면 undefined */
+function readStoredSettingsFile(): unknown {
+  try {
+    return JSON.parse(readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
 // 설정이 잘못된 설치 파일(웹 origin 없음, https 아님)은 시작하지 않는다 (DESK-01)
 let config: ShellConfig;
 try {
@@ -64,10 +82,11 @@ try {
     packaged: app.isPackaged,
   });
 } catch (err) {
-  dialog.showErrorBox(
-    '세아위브',
-    `앱 설정이 잘못되어 시작할 수 없습니다.\n${(err as Error).message}`,
+  // ready 전이라 OS 언어를 모를 수 있다 → 저장된 셸 언어, 없으면 한국어 (UX-07)
+  const t0 = createTranslator(
+    resolveShellLanguage(parseStoredLanguage(readStoredSettingsFile()), ''),
   );
+  dialog.showErrorBox(t0('app.name'), `${t0('dialog.configError')}\n${(err as Error).message}`);
   app.exit(1);
   throw err;
 }
@@ -80,10 +99,6 @@ const platform = (
   ['darwin', 'win32'].includes(process.platform) ? process.platform : 'linux'
 ) as DesktopPlatform;
 const log = (msg: string, err?: unknown) => console.log(`[weave-desktop] ${msg}`, err ?? '');
-
-// E2E는 사용자 데이터를 건드리지 않게 따로 둔다
-if (process.env.WEAVE_DESKTOP_USER_DATA && !app.isPackaged)
-  app.setPath('userData', process.env.WEAVE_DESKTOP_USER_DATA);
 
 app.setAppUserModelId(DESKTOP_APP_ID); // Windows 알림·작업표시줄 묶음
 
@@ -101,6 +116,7 @@ function main() {
   let dndActive = false;
   let badge: DesktopBadgeArgs = { mentionCount: 0, hasUnread: false };
   let updater: Updater | null = null;
+  let lastTrayTooltip = '';
   // app.getLocale()은 ready 뒤에만 OS 언어를 돌려준다 → ready에서 다시 만든다
   let t = createTranslator('ko');
   type OsNotification = Pick<Notification, 'on' | 'show' | 'close'> & EventEmitter;
@@ -137,7 +153,11 @@ function main() {
       log(`${name} 저장 실패`, err);
     }
   };
-  let settings: DesktopSettings = parseStoredSettings(readJson('settings.json'));
+  const storedSettings = readStoredSettingsFile();
+  let settings: DesktopSettings = parseStoredSettings(storedSettings);
+  // UX-07 웹이 setLanguage로 알려 준 마지막 언어. null이면 OS 언어를 따른다
+  let language: DesktopLanguage | null = parseStoredLanguage(storedSettings);
+  t = createTranslator(resolveShellLanguage(language, ''));
 
   // ── 딥링크 등록 (DESK-05) ──────────────────────────────
   if (!E2E) {
@@ -320,9 +340,10 @@ function main() {
     if (!tray) return;
     const s = trayState(badge);
     tray.setImage(trayImage(s.unreadDot));
-    tray.setToolTip(
-      s.mentionText ? t('tray.tooltipMentions', { count: s.mentionText }) : t('tray.tooltip'),
-    );
+    lastTrayTooltip = s.mentionText
+      ? t('tray.tooltipMentions', { count: s.mentionText })
+      : t('tray.tooltip');
+    tray.setToolTip(lastTrayTooltip);
     tray.setContextMenu(
       Menu.buildFromTemplate(
         buildTrayMenuTemplate({
@@ -395,6 +416,38 @@ function main() {
     send(DESKTOP_IPC.onNotificationClick, target);
   }
 
+  // ── 언어 (UX-07) ──────────────────────────────────────
+  function setLanguage(next: DesktopLanguage) {
+    if (next === language) return;
+    language = next;
+    writeJson('settings.json', serializeSettings(settings, language));
+    t = createTranslator(next);
+    if (!app.isReady()) return; // ready에서 메뉴를 그린다
+    applyAppMenu();
+    applyBadge(); // 트레이 메뉴·툴팁, Windows 뱃지 설명
+  }
+  function applyAppMenu() {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate(
+        buildMenuTemplate({
+          platform: process.platform,
+          version: app.getVersion(),
+          devTools: !app.isPackaged,
+          t,
+          handlers: {
+            command: (c) => {
+              showWindow();
+              command(c);
+            },
+            back: () => win?.webContents.navigationHistory.goBack(),
+            forward: () => win?.webContents.navigationHistory.goForward(),
+            openInBrowser: () => openExternal(config.startUrl),
+          },
+        }),
+      ),
+    );
+  }
+
   // ── 설정 · 자동 실행 (DESK-03) ─────────────────────────
   function applyLoginItem() {
     // 개발 실행(electron .)을 로그인 항목에 넣지 않는다. Linux는 Electron이 지원하지 않는다
@@ -403,7 +456,7 @@ function main() {
   }
   function updateSettings(patch: UpdateDesktopSettingsArgs): DesktopSettings {
     settings = applySettingsUpdate(settings, patch);
-    writeJson('settings.json', settings);
+    writeJson('settings.json', serializeSettings(settings, language));
     if (patch.launchAtLogin !== undefined) applyLoginItem();
     return settings;
   }
@@ -445,6 +498,9 @@ function main() {
   });
   handle(DESKTOP_IPC.getSettings, NoArgs, () => settings);
   handle(DESKTOP_IPC.updateSettings, UpdateDesktopSettingsArgs, updateSettings);
+  handle(DESKTOP_IPC.setLanguage, DesktopSetLanguageArgs, (a) => {
+    setLanguage(a.language);
+  });
   handle(DESKTOP_IPC.takeDeepLink, NoArgs, () => deepLinks.take());
   handle(DESKTOP_IPC.restartToUpdate, NoArgs, () => {
     quitting = true;
@@ -461,7 +517,7 @@ function main() {
   app.on('activate', showWindow); // macOS 독 아이콘 클릭
 
   void app.whenReady().then(() => {
-    t = createTranslator(app.getLocale());
+    t = createTranslator(resolveShellLanguage(language, app.getLocale()));
     // 권한 요청은 기본 거부 (permissions.ts)
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) =>
       cb(isPermissionAllowed(permission, details.requestingUrl, config.webOrigin)),
@@ -473,25 +529,7 @@ function main() {
     session.defaultSession.setDevicePermissionHandler(denyDevicePermission);
     denyDeviceSelection({ session: session.defaultSession });
 
-    Menu.setApplicationMenu(
-      Menu.buildFromTemplate(
-        buildMenuTemplate({
-          platform: process.platform,
-          version: app.getVersion(),
-          devTools: !app.isPackaged,
-          t,
-          handlers: {
-            command: (c) => {
-              showWindow();
-              command(c);
-            },
-            back: () => win?.webContents.navigationHistory.goBack(),
-            forward: () => win?.webContents.navigationHistory.goForward(),
-            openInBrowser: () => openExternal(config.startUrl),
-          },
-        }),
-      ),
-    );
+    applyAppMenu();
 
     tray = new Tray(trayImage(false));
     tray.on('click', () => {
@@ -523,6 +561,10 @@ function main() {
     (globalThis as Record<string, unknown>).__weaveE2E = {
       config,
       settings: () => settings,
+      language: () => language,
+      /** 지금 그려진 앱 메뉴 맨 위 항목과 트레이 툴팁 (UX-07) */
+      menuLabels: () => Menu.getApplicationMenu()?.items.map((i) => i.label) ?? [],
+      trayTooltip: () => lastTrayTooltip,
       badge: () => ({ ...badge, text: badgeText(badge.mentionCount), dndActive }),
       notificationTags: () => [...notifications.keys()],
       /** OS 알림 클릭을 흉내 낸다 (헤드리스에서는 알림 센터를 누를 수 없다) */

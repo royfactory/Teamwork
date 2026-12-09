@@ -1,5 +1,5 @@
 import type { users } from '@weave/db';
-import { DndSchedule, type MeDto, type UserDto } from '@weave/shared';
+import { DndSchedule, UserLocale, type MeDto, type UserDto } from '@weave/shared';
 import { dndActiveUntil } from '../notifications/dnd.js';
 import { avatarUrls } from './avatar-url.js';
 
@@ -25,4 +25,9 @@ export function toUserDto(u: UserRow, now = new Date()): UserDto {
     dndUntil: dndActiveUntil(now, u.dndUntil, scheduleOf(u), u.timezone)?.toISOString() ?? null,
   };
 }
-export const toMeDto = (u: UserRow): MeDto => ({ ...toUserDto(u), locale: u.locale });
+/** 본인 전용. locale(UX-07)은 여기에만 싣는다 — toUserDto(다른 사람에게 가는 값)에 넣지 않는다 */
+export const toMeDto = (u: UserRow): MeDto => ({
+  ...toUserDto(u),
+  // CHECK(users_locale)가 막지만, 모르는 값이면 브라우저 따르기로 본다
+  locale: UserLocale.nullable().catch(null).parse(u.locale),
+});

@@ -113,6 +113,8 @@ export function Rail({
                 ]
                   .filter(Boolean)
                   .join(', '),
+                // UX-06 아바타 이니셜(보이는 글자)이 이름에 들어가게 (WCAG 2.5.3)
+                name: me.name,
               })}
               title={t('me.menu')}
               className="rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg-on-brand"
