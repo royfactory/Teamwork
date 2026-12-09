@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb, createPool, type Database } from './client.js';
 import { runMigrations } from './migrate.js';
 import * as s from './schema/index.js';
-import { seed } from './seed/seed.js';
+import { resetData, seed } from './seed/seed.js';
 import { startPostgres } from './testing/postgres-container.js';
 
 let container: StartedTestContainer;
@@ -36,7 +36,7 @@ describe('마이그레이션', () => {
     const rows = await q<{ n: number }>(
       'SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations',
     );
-    expect(rows[0]!.n).toBe(15);
+    expect(rows[0]!.n).toBe(18);
   });
 
   it('다시 실행해도 아무 일도 일어나지 않는다', async () => {
@@ -44,10 +44,10 @@ describe('마이그레이션', () => {
     const rows = await q<{ n: number }>(
       'SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations',
     );
-    expect(rows[0]!.n).toBe(15);
+    expect(rows[0]!.n).toBe(18);
   });
 
-  it('05 §2.1의 테이블 25개가 모두 있다', async () => {
+  it('05 §2.1의 테이블 26개가 모두 있다', async () => {
     const expected = [
       'users',
       'auth_identities',
@@ -74,6 +74,7 @@ describe('마이그레이션', () => {
       'workspace_event_counters',
       'events',
       'jobs',
+      'audit_logs',
     ];
     const rows = await q<{ relname: string }>(
       "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r','p') AND NOT c.relispartition",
@@ -270,7 +271,8 @@ describe('events 파티션 (05 §3.7)', () => {
 
 describe('시드와 비정규화 값 일관성', () => {
   beforeAll(async () => {
-    await q('TRUNCATE users, workspaces, channels, messages, events CASCADE');
+    // audit_logs는 TRUNCATE를 막는다(0016). 개발 초기화 경로(resetData)로 비운다
+    await resetData(db);
     await seed(db, { messages: 2_000 });
   });
 
@@ -367,5 +369,37 @@ describe('한글 검색 (SRCH-01, 05 §4.5)', () => {
     } finally {
       client.release();
     }
+  });
+});
+
+describe('OPS 감사 로그 추가 전용 (0015·0016)', () => {
+  it('OPS audit_logs는 UPDATE·DELETE·TRUNCATE·다른 테이블의 TRUNCATE CASCADE를 거절한다', async () => {
+    const [w] = await q<{ id: string; owner_id: string }>(
+      'SELECT id, owner_id FROM workspaces LIMIT 1',
+    );
+    await q(
+      "INSERT INTO audit_logs (id, workspace_id, actor_id, action) VALUES ($1, $2, $3, 'member.role_changed')",
+      [uuidv7(), w!.id, w!.owner_id],
+    );
+    await expect(q("UPDATE audit_logs SET action = 'member.deactivated'")).rejects.toThrow(
+      /append-only/,
+    );
+    await expect(q('DELETE FROM audit_logs')).rejects.toThrow(/append-only/);
+    await expect(q('TRUNCATE audit_logs')).rejects.toThrow(/append-only \(TRUNCATE\)/);
+    await expect(q('TRUNCATE users CASCADE')).rejects.toThrow(/append-only \(TRUNCATE\)/);
+    expect((await q<{ n: number }>('SELECT count(*)::int AS n FROM audit_logs'))[0]!.n).toBe(1);
+    // 예외 설정을 켠 트랜잭션(여러 문장 = 한 암묵 트랜잭션) 안에서만 비울 수 있다
+    await pool.query(
+      "SELECT set_config('weave.allow_audit_truncate', 'on', true); TRUNCATE audit_logs",
+    );
+    expect((await q<{ n: number }>('SELECT count(*)::int AS n FROM audit_logs'))[0]!.n).toBe(0);
+  });
+
+  it('OPS 개발 DB 초기화(resetData)는 감사 로그를 포함해 모두 비운다', async () => {
+    await resetData(db);
+    expect((await q<{ n: number }>('SELECT count(*)::int AS n FROM audit_logs'))[0]!.n).toBe(0);
+    expect((await q<{ n: number }>('SELECT count(*)::int AS n FROM users'))[0]!.n).toBe(0);
+    // 다음 문장에는 예외가 남아 있지 않다
+    await expect(q('TRUNCATE audit_logs')).rejects.toThrow(/append-only/);
   });
 });

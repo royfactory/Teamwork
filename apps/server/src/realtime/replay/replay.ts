@@ -56,9 +56,24 @@ export async function loadViewerScopes(db: Database, userId: string): Promise<Vi
   }));
 }
 
-/** 커서에서 시작할 수 있는가. 1만 건을 넘으면 resync (seq는 워크스페이스 안에서 연속이다) */
-export function replayStart(cursor: number, upTo: number): 'up_to_date' | 'resync' | 'replay' {
-  if (cursor >= upTo) return 'up_to_date';
+/**
+ * 커서에서 시작할 수 있는가. 1만 건을 넘으면 resync (seq는 워크스페이스 안에서 연속이다).
+ *
+ * `ahead`(커서 > 서버 seq, 09 §6.1·§7.3): 정상 운영에서는 생길 수 없다 → DB 복구·손실 있는 장애 조치로 보고 resync.
+ * 오탐이 없는 이유 — `upTo`는 클라이언트가 커서를 보낸 **뒤에** primary에서 새로 읽은 committed 값 이상이어야 한다:
+ *  1. 이벤트 seq는 `workspace_event_counters` 증가와 같은 트랜잭션에서 정해지고, PUBLISH·재전송·/sync는 모두 커밋 **뒤에**만
+ *     이벤트를 내보낸다. 그래서 클라이언트가 가진 커서 N은 이미 커밋된 카운터 값(≥ N)이다.
+ *  2. 클라이언트는 N을 받은 뒤에 subscribe·/sync를 보내고, 서버는 그 요청을 받은 뒤 새 문장(READ COMMITTED)으로
+ *     카운터를 읽는다(`loadViewerScopes`). 그 문장은 N을 만든 커밋 이후에 시작하므로 반드시 ≥ N을 본다.
+ *  3. Gateway는 여기에 정렬기 위치(`next - 1`, 이미 받은 커밋된 이벤트)와의 max를 쓴다 — 더 커질 뿐이다.
+ * 지켜야 할 것: 이 값을 읽기 복제본·캐시·요청 전에 잡은 스냅샷에서 가져오면 안 된다(1·2가 깨진다)
+ */
+export function replayStart(
+  cursor: number,
+  upTo: number,
+): 'up_to_date' | 'resync' | 'replay' | 'ahead' {
+  if (cursor > upTo) return 'ahead';
+  if (cursor === upTo) return 'up_to_date';
   return upTo - cursor > MAX_REPLAY ? 'resync' : 'replay';
 }
 

@@ -12,6 +12,7 @@ import type { Redis } from 'ioredis';
 import { CONNECTIONS, DB } from '../../common/infra/tokens.js';
 import type { Connections } from '../../common/infra/connections.js';
 import type { Tx } from '../../common/db/tx.js';
+import { eventPublishDuration, eventPublishFailures } from '../../common/metrics/metrics.js';
 
 export interface PendingEvent {
   wid: string;
@@ -151,12 +152,16 @@ export class Publisher {
   /** 커밋 후 발행. 실패해도 Gateway 구멍 보충과 Worker 재발행이 메운다 */
   async publish(recorded: RecordedEvent[]): Promise<void> {
     if (recorded.length === 0) return;
+    // 09 §5 이벤트 발행 지연: 커밋 직후 → PUBLISH 완료
+    const started = performance.now();
     try {
       const pipe = this.redis.pipeline();
       for (const e of recorded) pipe.publish(workspaceChannel(e.wid), serializeEvent(e));
       await pipe.exec();
+      eventPublishDuration.observe({}, (performance.now() - started) / 1000);
       void this.markPublished(recorded).catch(() => {});
     } catch {
+      eventPublishFailures.inc({}, recorded.length);
       /* Worker republisher가 published_at IS NULL 인 이벤트를 다시 보낸다 */
     }
   }

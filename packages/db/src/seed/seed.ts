@@ -59,12 +59,16 @@ const doc = (parts: Array<string | { mention: string; label: string }>) => ({
 
 /** 테이블을 모두 비운다. 개발 DB에서만 쓴다. */
 export async function resetData(db: Database): Promise<void> {
-  await db.execute(sql`
+  // audit_logs는 TRUNCATE를 막는다(0016). 개발 초기화만 이 트랜잭션 안에서 예외를 켠다
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT set_config('weave.allow_audit_truncate', 'on', true)`);
+    await tx.execute(sql`
     TRUNCATE users, auth_identities, sessions, auth_tokens, push_subscriptions,
       workspaces, workspace_members, workspace_allowed_domains, workspace_invites, invite_links,
       workspace_slug_history, channels, channel_members, messages, message_mentions, reactions, files,
-      thread_followers, mention_inbox, activities, drafts, recent_searches, workspace_event_counters, events, jobs
+      thread_followers, mention_inbox, activities, drafts, recent_searches, workspace_event_counters, events, jobs, audit_logs
     CASCADE`);
+  });
 }
 
 export async function seed(db: Database, opts: SeedOptions): Promise<void> {

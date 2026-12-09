@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEV_JWT_SECRET, loadConfig } from './config.js';
+import { DEV_JWT_SECRET, configWarnings, loadConfig } from './config.js';
 
 /** 운영에서 필수인 비밀값 (개발 기본값이 아닌 것) */
 const PROD_SECRETS = {
@@ -10,6 +10,14 @@ const PROD_SECRETS = {
   WEAVE_EMAIL_UNSUBSCRIBE_SECRET: 'u'.repeat(40),
   // ADM-04 운영은 HTTPS만
   WEAVE_WEB_ORIGIN: 'https://weave.sae-a.com',
+  WEAVE_PUBLIC_API_URL: 'https://weave.sae-a.com/api/v1',
+  WEAVE_S3_ENDPOINT: 'https://files.sae-a.com',
+  // OPS 개발 기본 주소·이름이 남아 있으면 기동하지 않는다
+  WEAVE_DATABASE_URL: 'postgres://weave:prod-db-pw@db.internal:5432/weave',
+  WEAVE_S3_BUCKET: 'weave-prod',
+  WEAVE_SMTP_URL: 'smtp://smtp.sae-a.com:587',
+  WEAVE_MAIL_FROM: '세아위브 <no-reply@sae-a.com>',
+  WEAVE_PUSH_VAPID_SUBJECT: 'mailto:it@sae-a.com',
 };
 
 const base = {
@@ -160,5 +168,76 @@ describe('서버 환경변수', () => {
     ).toThrow(/WEAVE_EXTRA_WEB_ORIGINS/);
     // 개발에서는 http 로컬 주소를 쓴다
     expect(loadConfig(base).WEAVE_COOKIE_SECURE).toBe(false);
+  });
+
+  it('OPS 운영에서 개발 기본 주소·이름(버킷, Mailpit, .test 발신 주소, DB 비밀번호)이 남아 있으면 기동하지 않는다', () => {
+    const prod = {
+      ...base,
+      ...PROD_SECRETS,
+      NODE_ENV: 'production',
+      WEAVE_JWT_SECRET: 'p'.repeat(40),
+      WEAVE_INVITE_EMAIL_DOMAINS: 'sae-a.com',
+    };
+    expect(() => loadConfig(prod)).not.toThrow();
+    const cases: Array<[Record<string, string | undefined>, RegExp]> = [
+      [{ WEAVE_S3_BUCKET: 'weave-dev' }, /WEAVE_S3_BUCKET/],
+      [{ WEAVE_SMTP_URL: undefined }, /WEAVE_SMTP_URL/],
+      [{ WEAVE_MAIL_FROM: undefined }, /WEAVE_MAIL_FROM/],
+      [{ WEAVE_PUSH_VAPID_SUBJECT: undefined }, /WEAVE_PUSH_VAPID_SUBJECT/],
+      [{ WEAVE_PUSH_VAPID_PUBLIC_KEY: undefined }, /WEAVE_PUSH_VAPID_PUBLIC_KEY/],
+      [{ WEAVE_DATABASE_URL: base.WEAVE_DATABASE_URL }, /WEAVE_DATABASE_URL/],
+      [{ WEAVE_PUBLIC_API_URL: undefined }, /WEAVE_PUBLIC_API_URL/],
+      [{ WEAVE_S3_ENDPOINT: 'http://files.internal:8333' }, /WEAVE_S3_ENDPOINT/],
+      [{ WEAVE_METRICS_TOKEN: 'm-change-me'.padEnd(40, 'x') }, /WEAVE_METRICS_TOKEN/],
+      [
+        { WEAVE_EMAIL_UNSUBSCRIBE_SECRET: 'p'.repeat(40) },
+        /WEAVE_EMAIL_UNSUBSCRIBE_SECRET: 비밀값을 다른 용도/,
+      ],
+      // OPS 메트릭 토큰을 돌려쓰면 그 변수 이름을 알려준다
+      [{ WEAVE_METRICS_TOKEN: 'p'.repeat(40) }, /WEAVE_METRICS_TOKEN: 비밀값을 다른 용도/],
+      [{ WEAVE_METRICS_TOKEN: 'u'.repeat(40) }, /WEAVE_METRICS_TOKEN: 비밀값을 다른 용도/],
+    ];
+    for (const [patch, re] of cases) {
+      const env: Record<string, string | undefined> = { ...prod, ...patch };
+      for (const k of Object.keys(patch)) if (patch[k] === undefined) delete env[k];
+      expect(() => loadConfig(env), JSON.stringify(patch)).toThrow(re);
+    }
+    // 내부 주소는 http여도 브라우저용 주소가 https면 된다
+    expect(() =>
+      loadConfig({
+        ...prod,
+        WEAVE_S3_ENDPOINT: 'http://files.internal:8333',
+        WEAVE_S3_PUBLIC_ENDPOINT: 'https://files.sae-a.com',
+      }),
+    ).not.toThrow();
+  });
+
+  it('OPS 종료·메트릭 설정: 운영 drain 기본 5초, 개발 0, 메트릭 토큰은 32자 이상, 운영 경고', () => {
+    expect(loadConfig(base).WEAVE_SHUTDOWN_DRAIN_MS).toBe(0);
+    // .env의 빈 값은 설정하지 않은 것
+    expect(
+      loadConfig({ ...base, WEAVE_METRICS_TOKEN: '', WEAVE_SHUTDOWN_DRAIN_MS: '' }),
+    ).toMatchObject({ WEAVE_METRICS_TOKEN: undefined, WEAVE_SHUTDOWN_DRAIN_MS: 0 });
+    expect(loadConfig(base).WEAVE_WORKER_PORT).toBe(4002);
+    // OPS Worker 운영 포트 주소: 개발 127.0.0.1, 운영 0.0.0.0, 지정하면 그 값
+    expect(loadConfig(base).WEAVE_OPS_HOST).toBe('127.0.0.1');
+    expect(loadConfig({ ...base, WEAVE_OPS_HOST: '10.0.0.5' }).WEAVE_OPS_HOST).toBe('10.0.0.5');
+    expect(() => loadConfig({ ...base, WEAVE_METRICS_TOKEN: 'short' })).toThrow(
+      /WEAVE_METRICS_TOKEN/,
+    );
+    const prod = loadConfig({
+      ...base,
+      ...PROD_SECRETS,
+      NODE_ENV: 'production',
+      WEAVE_JWT_SECRET: 'p'.repeat(40),
+      WEAVE_INVITE_EMAIL_DOMAINS: 'sae-a.com',
+      WEAVE_AUTH_PASSWORD_LOGIN: 'true',
+    });
+    expect(prod.WEAVE_SHUTDOWN_DRAIN_MS).toBe(5_000);
+    expect(prod.WEAVE_OPS_HOST).toBe('0.0.0.0');
+    const w = configWarnings(prod).join('\n');
+    expect(w).toMatch(/WEAVE_AUTH_PASSWORD_LOGIN/);
+    expect(w).toMatch(/WEAVE_METRICS_TOKEN/);
+    expect(configWarnings(loadConfig(base))).toEqual([]);
   });
 });

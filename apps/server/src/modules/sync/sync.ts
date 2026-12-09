@@ -12,6 +12,7 @@ import type { AuthUser } from '../../common/auth/context.js';
 import { CurrentUser } from '../../common/auth/decorators.js';
 import type { Connections } from '../../common/infra/connections.js';
 import { CONNECTIONS, DB } from '../../common/infra/tokens.js';
+import { cursorsAhead } from '../../common/metrics/metrics.js';
 import { limitWrite } from '../../common/rate-limit/rate-limit.js';
 import { ZodPipe } from '../../common/validation/zod.pipe.js';
 import {
@@ -48,8 +49,10 @@ export class SyncService {
         hasMore: false,
         resyncRequired: true,
       };
+      // lastSeq는 이 요청을 받은 뒤 primary에서 새로 읽은 값이다 → 'ahead'는 복구·장애 조치뿐 (replayStart 주석, 09 §6.1)
       const start = replayStart(cursor, lastSeq);
-      if (start === 'resync') {
+      if (start === 'ahead') cursorsAhead.inc({ path: 'sync' });
+      if (start === 'resync' || start === 'ahead') {
         workspaces.push(resync);
         continue;
       }

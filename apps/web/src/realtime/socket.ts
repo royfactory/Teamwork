@@ -38,6 +38,16 @@ const SUBSCRIBE_DEBOUNCE_MS = 300;
 const SUBSCRIBE_RETRY_MS = 5_000;
 /** RT-03 WebSocket 연결이 이만큼 이어서 실패하면 GET /sync로 따라잡기 시작한다 */
 export const SYNC_FALLBACK_AFTER_FAILURES = 3;
+/**
+ * RT-04 게이트웨이 재시작(배포·종료)은 1012 Service Restart로 닫힌다 (04 §7.7).
+ * 백오프 없이 0~5초 랜덤 뒤 다시 붙고(접속이 한꺼번에 몰리지 않게), 연속 실패 수(attempt)에 넣지 않는다(/sync 폴백 제외).
+ * 재시작 중에는 5초가 지나도 붙지 못했을 때만 "연결 중…" 배너를 보인다.
+ * 1012가 연속 RESTART_MAX_CONSECUTIVE번을 넘으면(재시작이 아니라 계속 닫히는 것) 보통 백오프로 돌아간다
+ */
+export const CLOSE_SERVICE_RESTART = 1012;
+export const RESTART_JITTER_MAX_MS = 5_000;
+export const RESTART_BANNER_DELAY_MS = 5_000;
+export const RESTART_MAX_CONSECUTIVE = 3;
 /** RT-03 /sync 폴백 간격 (서버 한도 분당 120번보다 훨씬 적게) */
 export const SYNC_POLL_MS = 15_000;
 /** 한 번에 hasMore를 따라 이어 받는 최대 페이지 수 (나머지는 다음 차례에) */
@@ -74,6 +84,11 @@ class RealtimeSocket {
   private syncTimer: ReturnType<typeof setTimeout> | undefined;
   private syncing = false;
   private syncActive = false;
+  /** RT-04 ready 없이 이어진 1012 수 */
+  private restarts = 0;
+  /** RT-04 이 시각까지는 재연결 중이어도 배너 상태(reconnecting) 대신 connecting으로 둔다 */
+  private quietUntil = 0;
+  private quietTimer: ReturnType<typeof setTimeout> | undefined;
 
   start(handlers: Handlers) {
     this.handlers = handlers;
@@ -88,6 +103,8 @@ class RealtimeSocket {
     clearTimeout(this.timer);
     clearTimeout(this.subTimer);
     this.stopSync();
+    this.endQuiet();
+    this.restarts = 0;
     this.ws?.close(1000);
     this.ws = null;
     useSocketStatus.setState({ status: 'idle' });
@@ -162,7 +179,7 @@ class RealtimeSocket {
   private async connect() {
     if (this.stopped) return;
     const gen = ++this.gen;
-    useSocketStatus.setState({ status: this.attempt === 0 ? 'connecting' : 'reconnecting' });
+    this.setRetrying(this.attempt > 0);
     let ticket: string;
     try {
       ticket = (await api<{ ticket: string }>('POST', '/realtime/ticket')).ticket;
@@ -191,6 +208,11 @@ class RealtimeSocket {
         clearTimeout(this.timer);
         this.stopSync();
         useSocketStatus.setState({ status: 'displaced' });
+        return;
+      }
+      if (ev.code === CLOSE_SERVICE_RESTART && this.restarts < RESTART_MAX_CONSECUTIVE) {
+        this.restarts += 1;
+        this.scheduleRestartReconnect();
         return;
       }
       if (ev.code === CLOSE_SESSION_REVOKED) {
@@ -270,6 +292,8 @@ class RealtimeSocket {
         const missing = Object.keys(store.byWs).filter((wid) => !(wid in f.cursors));
         if (missing.length) this.handlers?.onMissingWorkspaces?.(missing);
         this.attempt = 0;
+        this.restarts = 0;
+        this.endQuiet();
         this.subRetried = false;
         this.stopSync(); // RT-03 이제 WebSocket으로 받는다
         // 연결이 바뀌면 서버의 구독·포커스 상태도 새로 시작한다 → 다시 알린다
@@ -362,9 +386,38 @@ class RealtimeSocket {
     }
   }
 
+  /** 다시 붙는 중 상태. 재시작 직후 조용한 시간에는 배너를 띄우지 않게 connecting으로 둔다 */
+  private setRetrying(retrying: boolean) {
+    const quiet = Date.now() < this.quietUntil;
+    useSocketStatus.setState({ status: retrying && !quiet ? 'reconnecting' : 'connecting' });
+  }
+
+  private endQuiet() {
+    this.quietUntil = 0;
+    clearTimeout(this.quietTimer);
+  }
+
+  /** RT-04 1012: 0~5초 지터 뒤 다시 붙는다. attempt는 그대로(백오프·/sync 폴백에 세지 않는다) */
+  private scheduleRestartReconnect() {
+    if (this.stopped) return;
+    if (!this.quietUntil) {
+      this.quietUntil = Date.now() + RESTART_BANNER_DELAY_MS;
+      clearTimeout(this.quietTimer);
+      this.quietTimer = setTimeout(() => {
+        this.quietUntil = 0;
+        // 5초가 지나도 붙지 못했다 → 배너
+        if (!this.stopped && useSocketStatus.getState().status !== 'open')
+          useSocketStatus.setState({ status: 'reconnecting' });
+      }, RESTART_BANNER_DELAY_MS);
+    }
+    useSocketStatus.setState({ status: 'connecting' });
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.connect(), Math.random() * RESTART_JITTER_MAX_MS);
+  }
+
   private scheduleReconnect() {
     if (this.stopped) return;
-    useSocketStatus.setState({ status: 'reconnecting' });
+    this.setRetrying(true);
     const base = Math.min(
       TIMINGS.reconnectBackoffMaxMs,
       TIMINGS.reconnectBackoffMinMs * 2 ** this.attempt,

@@ -36,4 +36,13 @@ export const PROVISIONAL = {
   unsubscribeTokenTtlMs: null as number | null,
   /** D-Q5 (03 §17 Q5) 파일 크기 기본값(MB). 워크스페이스 설정으로 바꿀 수 있다 */
   fileMaxSizeMbDefault: LIMITS.fileMaxSizeMbDefault,
+  /**
+   * D-Q3 (03 §17 Q3) 소프트 삭제한 메시지 본문을 이 기간(일) 뒤에 지운다. 행은 묘비로 남긴다
+   * (seq·스레드 구조·답글 수 유지). 첨부는 지움 표시가 되어 file-cleanup이 스토리지와 행을 지운다 (jobs/retention.ts)
+   */
+  deletedMessageBodyRetentionDays: 30,
+  /** D-RETENTION 만료·폐기된 이메일 초대·초대 링크를 지우기까지(일). 05·04에 정해진 값이 없어 잠정 */
+  expiredInviteRetentionDays: 30,
+  /** D-RETENTION 만료·폐기된 세션, 쓰거나 만료된 auth_tokens를 지우기까지의 여유(일) */
+  expiredSessionRetentionDays: 7,
 } as const;

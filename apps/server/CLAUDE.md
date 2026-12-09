@@ -4,11 +4,12 @@
 
 ## 구조
 - `src/main.ts` → `src/roles/{api,gateway,worker}.ts`: 역할별 시작 코드. 환경변수는 `src/config.ts`에서만 읽는다
-- `src/common/infra/`: DB(`pg`)·Redis(`ioredis`) 연결, pino 로거, DI 토큰
-- `src/modules/<도메인>/`: `*.module.ts`, `*.controller.ts`(api 역할만), `*.service.ts`, `*.repository.ts`
+- `src/common/infra/`: DB(`pg`)·Redis(`ioredis`) 연결, pino 로거(값 가림), DI 토큰, 요청 문맥(`request-context.ts`: `requestId`·`userId`·`workspaceId`), 수명 상태(`lifecycle.ts`: draining), Gateway·Worker 운영 경로(`ops-http.ts`: `/health`·`/health/ready`·`/metrics`) — 운영 규칙은 `document/09-operations.md`
+- `src/common/metrics/`: Prometheus 메트릭 직접 구현과 토큰 검사(09 §5). 라벨은 경로 템플릿·묶은 값만 쓴다(ID·임의 코드로 시계열이 늘지 않게)
+- `src/modules/<도메인>/`: `*.module.ts`, `*.controller.ts`(api 역할만), `*.service.ts`, `*.repo.ts`
 - `src/realtime/publisher/`: 이벤트 기록과 커밋 후 발행. 도메인 서비스는 이 모듈만 통해서 이벤트를 낸다
 - `src/realtime/gateway/`: `ws` 서버. 티켓 인증, 구독 필터, seq 구멍 보충, heartbeat (04 §7)
-- `src/jobs/`: PostgreSQL `jobs` 아웃박스 처리기(`runner.ts`)와 작업별 핸들러(`notify`, `mail` …), cron (04 §8.5, §8.7). 작업은 도메인 쓰기와 **같은 트랜잭션**에서 `jobs`에 넣고, Worker가 `SKIP LOCKED`로 가져가 처리·삭제·이벤트 기록을 한 트랜잭션에서 한다. BullMQ는 쓰지 않는다
+- `src/jobs/`: PostgreSQL `jobs` 아웃박스 처리기(`runner.ts`)와 작업별 핸들러(`notify`, `mail` …), cron (04 §8.5, §8.7). 바깥 네트워크로 나가는 처리기(`notify.push`)는 트랜잭션 밖에서 임대(lease) + `job-sent:{id}` 완료 표시로 최소 한 번 보낸다. 작업은 도메인 쓰기와 **같은 트랜잭션**에서 `jobs`에 넣고, Worker가 `SKIP LOCKED`로 가져가 처리·삭제·이벤트 기록을 한 트랜잭션에서 한다. BullMQ는 쓰지 않는다
 - `src/common/permission/`: 권한 정책 테이블과 `can(actor, action, resource)` (03 §12, 04 §8.2)
 
 ## 규칙
@@ -30,5 +31,6 @@
 - 단위 테스트: 소스 옆 `*.test.ts` (Vitest)
 - 통합 테스트: `test/integration/`. Testcontainers로 PG(+pg_bigm), Redis, SeaweedFS를 띄운다. DB를 mock하지 않는다.
 - **주의**: Vitest의 변환기는 데코레이터 메타데이터(`emitDecoratorMetadata`)를 만들지 않는다. Nest DI가 필요한 테스트는 `@Inject(TOKEN)`으로 명시적으로 주입하거나, 통합 테스트에 `unplugin-swc`를 도입한다. 로직은 Nest와 분리된 순수 함수로 두고 단위 테스트하는 것을 우선한다(예: `modules/health/health.ts`).
-- 권한 테스트: `test/permission/`. 정책 테이블에서 자동으로 생성한다. 엔드포인트를 추가하면 정책 테이블에도 추가한다.
-- 실시간 테스트: `test/realtime/`. 재연결, PUBLISH 누락 주입, 같은 `clientMsgId`로 재전송.
+- 권한 테스트: 정책 조합은 소스 옆 `src/common/permission/policy.test.ts`(정책 테이블에서 생성), 모든 REST 경로는 `test/integration/adm03-all-routes.test.ts`, 모든 이벤트 audience는 `test/realtime/adm03-event-audience.test.ts`. 엔드포인트·이벤트를 추가하면 정책 테이블과 두 분류표에 넣는다(안 넣으면 실패).
+- 실시간 테스트: `test/realtime/`. 재연결, PUBLISH 누락 주입, 같은 `clientMsgId`로 재전송. 프로세스 강제 종료·Redis 끊김 카오스는 `test/integration/rt-chaos.test.ts`, 운영(종료·헬스·로그·감사·메트릭)은 `test/integration/ops.test.ts`.
+- 부하·실제 프로세스 카오스는 `tests/load/`(k6, `tests/load/README.md`). 개발 서버와 분리된 부하 인스턴스(`instance.sh`, 4100·4101)에서만 돌린다.

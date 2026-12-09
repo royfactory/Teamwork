@@ -25,6 +25,7 @@ import { PasswordLoginService } from '../auth/password-login.service.js';
 import { SessionService } from '../auth/session.service.js';
 import { emitDmReadOnlyChanged, toChannelDto } from '../channels/channel.repo.js';
 import { toUserDto } from '../users/user.mapper.js';
+import { changedFields, recordAudit } from './audit.repo.js';
 import {
   settingsOf,
   toWorkspaceDetailDto,
@@ -163,6 +164,23 @@ export class WorkspaceAdminService {
           })
           .where(eq(workspaces.id, wid))
           .returning();
+        // 09 §4.4 감사 로그: slug 변경과 그 밖 설정 변경을 따로 남긴다
+        if (slug)
+          await recordAudit(tx, wid, {
+            actorId: actor.userId,
+            action: 'workspace.slug_changed',
+            details: { before: cur.slug, after: slug },
+          });
+        const changed = changedFields(
+          { name: cur.name, ...before },
+          { name: w!.name, ...settings },
+        );
+        if (changed)
+          await recordAudit(tx, wid, {
+            actorId: actor.userId,
+            action: 'workspace.settings_changed',
+            details: changed,
+          });
         // 03 §17 Q6 잠정: "관리자만"으로 바꾸는 순간 일반 멤버가 만든 초대 링크를 폐기한다 (이메일 초대는 유지)
         if (
           before.whoCanInvite !== 'admins' &&
@@ -260,6 +278,12 @@ export class WorkspaceAdminService {
           throw new DomainError('CONFLICT', '비활성화된 멤버의 역할은 바꿀 수 없습니다');
         if (m.role !== body.role) {
           next = (await this.setMember(tx, wid, uid, { role: body.role }))!;
+          await recordAudit(tx, wid, {
+            actorId: actor.userId,
+            action: 'member.role_changed',
+            targetUserId: uid,
+            details: { before: m.role, after: body.role },
+          });
           // 03 §17 Q6 확장: 초대 권한이 "관리자만"일 때 관리자에서 내려오면 그 사람이 만든 링크도 폐기한다
           if (body.role === 'member' && PROVISIONAL.revokeMemberInviteLinksWhenAdminsOnly) {
             const [w] = await tx.select().from(workspaces).where(eq(workspaces.id, wid));
@@ -279,6 +303,12 @@ export class WorkspaceAdminService {
           deactivatedAt: new Date(),
           deactivatedBy: actor.userId,
         }))!;
+        await recordAudit(tx, wid, {
+          actorId: actor.userId,
+          action: 'member.deactivated',
+          targetUserId: uid,
+          details: { role: m.role },
+        });
         if (PROVISIONAL.deactivationRevokesInviteLinks)
           await revokeInviteLinks(tx, wid, { createdBy: uid });
         events.emit(wid, 'member.deactivated', { kind: 'workspace' }, { userId: uid });
@@ -290,6 +320,12 @@ export class WorkspaceAdminService {
           deactivatedAt: null,
           deactivatedBy: null,
         }))!;
+        await recordAudit(tx, wid, {
+          actorId: actor.userId,
+          action: 'member.reactivated',
+          targetUserId: uid,
+          details: { role: next.role },
+        });
         const [u] = await tx.select().from(users).where(eq(users.id, uid));
         events.emit(
           wid,
@@ -352,6 +388,13 @@ export class WorkspaceAdminService {
         .returning();
       await this.setMember(tx, wid, actor.userId, { role: 'admin' });
       await this.setMember(tx, wid, body.userId, { role: 'owner' });
+      // 09 §4.4 감사 로그 (비밀번호 재확인은 위에서 끝났다. 비밀번호는 남기지 않는다)
+      await recordAudit(tx, wid, {
+        actorId: actor.userId,
+        action: 'workspace.ownership_transferred',
+        targetUserId: body.userId,
+        details: { from: actor.userId, to: body.userId, previousRoleOfTarget: t.role },
+      });
       events.emit(
         wid,
         'member.role_changed',

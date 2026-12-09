@@ -170,3 +170,43 @@ export const workspaceSlugHistory = pgTable('workspace_slug_history', {
     .references(() => workspaces.id),
   changedAt: tstz().notNull().defaultNow(),
 });
+
+/**
+ * OPS 관리 감사 로그 (05 §3.2 `audit_logs`, 09 §4.4). 관리자 조치(ADM-01·02, WS-05)를 조치와 같은 트랜잭션에서 남긴다.
+ * events(48시간 보관)와 달리 지우지 않는다. 행 수정·삭제는 트리거가 막는다(0015 SQL)
+ */
+export const AUDIT_ACTIONS = [
+  'member.role_changed',
+  'member.deactivated',
+  'member.reactivated',
+  'workspace.ownership_transferred',
+  'workspace.slug_changed',
+  'workspace.settings_changed',
+] as const;
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+
+export const auditLogs = pgTable(
+  'audit_logs',
+  {
+    id: id(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id),
+    /** 조치한 사람 */
+    actorId: uuid()
+      .notNull()
+      .references(() => users.id),
+    action: text().$type<AuditAction>().notNull(),
+    /** 대상 사용자 (멤버 조치·소유권 이전). 워크스페이스 설정 조치는 NULL */
+    targetUserId: uuid().references(() => users.id),
+    /** 바뀐 값만 before/after로. 비밀번호·토큰·메시지 본문은 넣지 않는다 */
+    details: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+    requestId: text(),
+    ip: text(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('audit_logs_ws_created').on(t.workspaceId, t.createdAt.desc()),
+    check('audit_logs_action', sql.raw(`action IN (${oneOf(AUDIT_ACTIONS)})`)),
+  ],
+);

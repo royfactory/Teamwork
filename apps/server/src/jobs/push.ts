@@ -3,7 +3,8 @@ import type { PushProvider } from '@weave/providers';
 import type { WebPushPayload } from '@weave/shared';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Database } from '@weave/db';
-import type { ExternalJobHandler } from './runner.js';
+import type { Redis } from 'ioredis';
+import { markJobSent, type ExternalJobHandler } from './runner.js';
 
 /** notify.push 작업: 구독 하나에 한 건 */
 export interface NotifyPushJob {
@@ -19,7 +20,7 @@ export const MAX_PUSH_FAILURES = 5;
  * NOTI-04 Web Push 발송 (작업 트랜잭션 밖, 구독당 한 작업, 짧은 전체 시간 제한).
  * 보내기 직전에 받는 사람이 아직 그 대화방의 활성 멤버인지 다시 확인한다 (그 사이 내보내졌으면 보내지 않는다)
  */
-export function sendPushJob(db: Database, push: PushProvider): ExternalJobHandler {
+export function sendPushJob(db: Database, push: PushProvider, redis?: Redis): ExternalJobHandler {
   return {
     external: true,
     async run(job) {
@@ -56,6 +57,9 @@ export function sendPushJob(db: Database, push: PushProvider): ExternalJobHandle
         { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
         p.payload,
       );
+      // OPS L5 푸시 서비스가 받았거나(ok) 구독이 없어졌으면(gone) **곧바로** 완료 표시를 남긴다. 아래 구독 정리에서
+      // 실패·죽음이 나도 임대가 끝난 뒤 다시 보내지 않는다 (중복 발송 구간을 send 직후 한 명령으로 줄인다)
+      if ((r === 'ok' || r === 'gone') && redis) await markJobSent(redis, job.id);
       if (r === 'gone' || (r === 'failed' && s.failureCount + 1 >= MAX_PUSH_FAILURES))
         await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, s.id));
       else

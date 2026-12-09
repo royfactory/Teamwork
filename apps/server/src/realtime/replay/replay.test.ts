@@ -18,6 +18,12 @@ describe('RT-03 재전송 규칙 (Gateway·GET /sync 공통)', () => {
     expect(replayStart(0, MAX_REPLAY + 1)).toBe('resync');
   });
 
+  it('RT-03 OPS 커서가 서버 seq보다 크면 ahead(복구·장애 조치), 같으면 최신', () => {
+    expect(replayStart(11, 10)).toBe('ahead');
+    expect(replayStart(10, 10)).toBe('up_to_date');
+    expect(replayStart(1, 0)).toBe('ahead');
+  });
+
   it('RT-03 커서 바로 다음 이벤트가 없으면 보관 기간 밖으로 본다', () => {
     expect(retentionLost(5, [])).toBe(true);
     expect(retentionLost(5, [ev({ seq: 7 })])).toBe(true);

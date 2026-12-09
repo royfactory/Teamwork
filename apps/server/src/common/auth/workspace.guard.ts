@@ -6,6 +6,7 @@ import type { FastifyRequest } from 'fastify';
 import type { Connections } from '../infra/connections.js';
 import { CONNECTIONS, DB } from '../infra/tokens.js';
 import { DomainError, notFound } from '../errors/domain-error.js';
+import { setRequestContext } from '../infra/request-context.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -30,6 +31,7 @@ export class WorkspaceGuard implements CanActivate {
       );
     if (!m || m.status !== 'active') throw notFound();
     req.actor = { ...req.auth, workspaceId: wid, role: m.role as WorkspaceRole };
+    setRequestContext({ workspaceId: wid });
     this.touchLastActive(wid, req.auth.userId);
     return true;
   }

@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server } from 'node:http';
 import type { Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { sessions, type Database } from '@weave/db';
+import { sessions, workspaceEventCounters, type Database } from '@weave/db';
 import {
   ClientFrame,
   LIMITS,
@@ -17,6 +17,12 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { loggableError } from '../../common/errors/loggable.js';
 import type { Logger } from '../../common/infra/logger.js';
 import {
+  cursorsAhead,
+  wsConnectionsClosed,
+  wsConnectionsOpened,
+  wsUpgradesRejected,
+} from '../../common/metrics/metrics.js';
+import {
   liveConnections,
   PRESENCE_CHANNEL,
   readPresence,
@@ -28,6 +34,7 @@ import {
 import {
   admitEvent,
   loadViewerScopes,
+  MAX_REPLAY,
   readEvents,
   REPLAY_PAGE,
   replayStart,
@@ -83,6 +90,10 @@ const WATCH_LIMIT: [number, number] = [10, 10_000];
 export const MAX_CONNECTIONS_PER_USER = 10;
 
 export const GAP_WAIT_MS = 500;
+/** 정렬기를 DB 카운터와 맞춰 보는 주기 (마지막 PUBLISH 유실의 안전망) */
+export const CATCH_UP_INTERVAL_MS = 5_000;
+/** DB 보충 한 번에 읽는 최대 이벤트 수 */
+const FILL_MAX = 2_000;
 /**
  * 연결당 subscribe 빈도 제한. 클라이언트는 새 워크스페이스 bootstrap을 받을 때 정당하게 다시 구독하므로
  * 1회로 막지 않고, 10초에 5회를 넘으면 error 프레임을 보내고 그 프레임은 무시한다
@@ -101,7 +112,27 @@ export interface GatewayOptions {
   /** Origin 헤더가 없는 연결을 거절한다 (운영 기본값). 개발에서는 테스트 도구·스크립트 연결을 위해 허용 */
   requireOrigin?: boolean;
   heartbeatMs?: number;
+  /** 종료할 때 1012를 보낸 뒤 클라이언트의 close 응답을 기다리는 시간. 넘으면 끊는다(terminate) */
+  closeGraceMs?: number;
+  /** 정렬기와 DB 카운터를 맞춰 보는 주기 (마지막 이벤트 PUBLISH를 놓쳤을 때의 안전망, §7.4) */
+  catchUpIntervalMs?: number;
 }
+
+/**
+ * 메트릭 라벨용 종료 코드 묶음 (09 §5). 클라이언트가 보낸 임의 코드(3000~4999)로 시계열이 늘어나지 않게 한다
+ */
+export function closeReasonBucket(
+  code: number,
+): 'normal' | 'going_away' | 'restart' | 'app_4xxx' | 'other' {
+  if (code === 1000) return 'normal';
+  if (code === 1001) return 'going_away';
+  if (code === 1012) return 'restart';
+  if (code >= 4000 && code <= 4999) return 'app_4xxx';
+  return 'other';
+}
+
+/** 04 §7.7 배포·재시작: 클라이언트가 곧바로(백오프 없이, 지터만) 다시 붙으라는 종료 코드 */
+export const CLOSE_SERVICE_RESTART = 1012;
 
 /**
  * 04 §7 실시간 게이트웨이.
@@ -159,15 +190,61 @@ export class Gateway {
       }
     });
     await this.o.subscriber.psubscribe('ws:*', 'user:*', 'eph:*', PRESENCE_CHANNEL);
+    // §7.4 구독 연결이 끊겼다 붙으면 그 사이 PUBLISH는 사라진다. 다음 이벤트가 구멍을 드러낼 때까지 기다리지 않고
+    // 다시 구독이 끝난 뒤(같은 연결의 PING 응답 = 앞선 PSUBSCRIBE 처리 완료) DB 카운터와 맞춰 메운다.
+    // 'ready'는 ioredis가 다시 PSUBSCRIBE를 보내기 **전에** 나오므로 한 틱 미룬다
+    this.o.subscriber.on('ready', () => {
+      setImmediate(() => {
+        void this.o.subscriber
+          .ping()
+          .catch(() => {})
+          .then(() => this.catchUpAll('resubscribed'));
+      });
+    });
     this.heartbeat = setInterval(() => this.beat(), this.heartbeatMs);
+    this.catchUpTimer = setInterval(
+      () => void this.catchUpAll('periodic'),
+      this.o.catchUpIntervalMs ?? CATCH_UP_INTERVAL_MS,
+    );
   }
 
+  private catchUpTimer?: NodeJS.Timeout;
+
+  private closing = false;
+
+  /**
+   * 09 §3 gateway 종료: 새 업그레이드는 503, 열린 연결은 1012(Service Restart)로 닫는다.
+   * 클라이언트는 1012를 받으면 백오프 없이 짧은 지터 뒤 다른 게이트웨이로 다시 붙고, 커서로 빠진 이벤트를 받는다(§7.5).
+   * close 응답을 closeGraceMs까지 기다리고 남은 연결은 끊는다 (그래야 server.close()가 끝난다)
+   */
   async close(): Promise<void> {
+    this.closing = true;
     clearInterval(this.heartbeat);
-    for (const c of this.conns) c.ws.close(1012, 'restart'); // 클라이언트는 무작위 지연 후 재접속 (§7.7)
+    clearInterval(this.catchUpTimer);
+    const open = [...this.conns];
+    const closed = Promise.all(
+      open.map(
+        (c) =>
+          new Promise<void>((resolve) => {
+            if (c.ws.readyState === WebSocket.CLOSED) return resolve();
+            c.ws.once('close', () => resolve());
+          }),
+      ),
+    );
+    for (const c of open) c.ws.close(CLOSE_SERVICE_RESTART, 'restart');
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      closed,
+      new Promise<void>((r) => {
+        timer = setTimeout(r, this.o.closeGraceMs ?? 3_000);
+      }),
+    ]);
+    clearTimeout(timer);
+    for (const c of open) if (c.ws.readyState !== WebSocket.CLOSED) c.ws.terminate();
     for (const s of this.seqs.values()) clearTimeout(s.timer);
     for (const t of this.graceTimers) clearTimeout(t);
     await this.o.subscriber.punsubscribe().catch(() => {});
+    this.o.logger.info({ connections: open.length }, 'gateway connections closed (1012)');
   }
 
   get connectionCount() {
@@ -177,9 +254,13 @@ export class Gateway {
   // ── 연결 ─────────────────────────────────────────
   private async handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer) {
     const reject = (status: number) => {
-      socket.write(`HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : 'Forbidden'}\r\n\r\n`);
+      wsUpgradesRejected.inc({ status });
+      const text = { 401: 'Unauthorized', 403: 'Forbidden', 503: 'Service Unavailable' }[status];
+      socket.write(`HTTP/1.1 ${status} ${text ?? 'Forbidden'}\r\n\r\n`);
       socket.destroy();
     };
+    // 종료 중: 이 인스턴스로는 받지 않는다 (클라이언트는 다시 시도해 다른 게이트웨이로 간다)
+    if (this.closing) return reject(503);
     const url = new URL(req.url ?? '/', 'http://x');
     if (url.pathname !== '/ws') return reject(403);
     const origin = req.headers.origin;
@@ -190,7 +271,12 @@ export class Gateway {
     if (!raw) return reject(401);
     const auth = JSON.parse(raw) as { userId: string; sessionId: string };
     if (await this.o.redis.exists(`revoked:${auth.sessionId}`)) return reject(401);
+    if (this.closing) return reject(503);
     this.wss.handleUpgrade(req, socket, head, (ws) => {
+      if (this.closing) {
+        ws.close(CLOSE_SERVICE_RESTART, 'restart');
+        return;
+      }
       try {
         const conn = this.onConnection(ws, auth);
         // 위 확인과 등록 사이에 폐기됐을 수 있다 (그 사이의 session.revoked 신호는 이 연결이 못 받았다)
@@ -226,9 +312,13 @@ export class Gateway {
       },
     };
     this.conns.add(conn);
+    wsConnectionsOpened.inc();
     this.send(conn, { t: 'hello', connectionId: conn.id, heartbeatMs: this.heartbeatMs });
     ws.on('message', (data) => this.onFrame(conn, data.toString()));
-    ws.on('close', () => this.onClose(conn));
+    ws.on('close', (code) => {
+      wsConnectionsClosed.inc({ reason: closeReasonBucket(code) });
+      this.onClose(conn);
+    });
     ws.on('error', () => ws.terminate());
     conn.presence.connectedAt = conn.presence.seenAt;
     this.touchPresence(conn, true);
@@ -483,7 +573,11 @@ export class Gateway {
       // 먼저 "재전송 중"으로 등록한다: 이후 도착하는 실시간 이벤트는 큐에 쌓이고, 재전송이 끝난 뒤 보낸다.
       // DB를 읽은 뒤 등록하기 전까지 지나간 이벤트도 놓치지 않도록 정렬기의 현재 위치까지 재전송한다.
       conn.subs.set(wid, { cursor, channels, replaying: true, queue: [] });
+      const created = !this.seqs.has(wid);
       const s = this.sequencer(wid, lastSeq);
+      // §7.4 정렬기가 없던 워크스페이스(재시작 직후 첫 구독): lastSeq를 읽은 뒤 정렬기를 만들기 전까지 PUBLISH된 이벤트는
+      // 받을 곳이 없어 버려졌다. 정렬기를 만든 **뒤에** 카운터를 다시 읽어 그 사이를 DB에서 메운다(이후 PUBLISH는 정렬기가 받는다)
+      if (created) await this.catchUp([wid], 'sequencer created');
       await this.replay(conn, wid, cursor, Math.max(lastSeq, s.next - 1));
       ready[wid] = conn.subs.get(wid)?.cursor ?? lastSeq;
     }
@@ -501,6 +595,16 @@ export class Gateway {
     const start = replayStart(cursor, upTo);
     // 따라잡을 양이 너무 많으면 전체 재로딩 (§7.5 4)
     if (start === 'resync') return resync();
+    // 커서가 서버보다 앞섬 = DB 복구·장애 조치로 seq가 되감겼다 (09 §6.1). 그대로 두면 새 이벤트가 같은 seq를 다시 써서
+    // 클라이언트가 중복으로 버린다 → 전체 재로딩
+    if (start === 'ahead') {
+      cursorsAhead.inc({ path: 'ws' });
+      this.o.logger.warn(
+        { wid, cursor, serverSeq: upTo, userId: conn.userId },
+        'client cursor ahead of server (restore/failover?) → resync',
+      );
+      return resync();
+    }
     if (start === 'replay') {
       let from = cursor;
       for (;;) {
@@ -587,29 +691,122 @@ export class Gateway {
       s.next += 1;
       this.dispatch(e);
     }
-    clearTimeout(s.timer);
-    s.timer = undefined;
-    if (s.pending.size > 0) s.timer = setTimeout(() => void this.fillGap(wid), GAP_WAIT_MS);
+    // §7.4 구멍 대기 타이머는 구멍을 **처음 본 때부터** 잰다. 이벤트가 올 때마다 다시 걸면 500ms보다 자주 오는
+    // 바쁜 워크스페이스에서는 보충이 끝없이 미뤄진다(QA rt-chaos "PUBLISH 하나가 빠진"). 구멍이 메워지면 끈다
+    if (s.pending.size === 0) {
+      clearTimeout(s.timer);
+      s.timer = undefined;
+    } else if (!s.timer) {
+      s.timer = setTimeout(() => {
+        s.timer = undefined;
+        void this.fillGap(wid);
+      }, GAP_WAIT_MS);
+    }
   }
 
   /** 500ms 기다려도 메워지지 않은 구멍은 DB에서 읽어 채운다 */
   private async fillGap(wid: string) {
     const s = this.seqs.get(wid);
-    if (!s || s.pending.size === 0 || s.filling) return;
-    const upTo = Math.min(...s.pending.keys()) - 1;
+    if (!s || s.pending.size === 0) return;
+    await this.fillTo(wid, Math.min(...s.pending.keys()) - 1, 'gap');
+  }
+
+  /**
+   * (next - 1, upTo] 구간을 DB에서 읽어 정렬기에 넣고 내보낸다. 같은 워크스페이스의 보충은 차례대로 한다.
+   * DB에도 없는 seq(보관 기간 경과 등)는 건너뛴다
+   */
+  private async fillTo(wid: string, upTo: number, reason: string): Promise<void> {
+    const s = this.seqs.get(wid);
+    if (!s) return;
+    while (s.filling) await s.filling;
+    if (upTo < s.next) return;
+    // OPS L6 메울 구간이 재전송 한도(1만 건)보다 크면 DB에서 읽지 않는다(메모리·DB 부하, 클라이언트도 어차피 못 따라간다).
+    // 정렬기를 upTo 뒤로 옮기고 이 워크스페이스 구독자에게 resync_required를 보낸다 (재연결의 1만 건 규칙과 같다, §7.5 4)
+    if (upTo - (s.next - 1) > MAX_REPLAY) {
+      this.skipTo(wid, upTo, reason);
+      return;
+    }
+    const target = upTo;
+    // 한 번에 읽는 양을 제한한다 (긴 Redis 장애 뒤 등). 남은 것은 이어서 읽는다
+    upTo = Math.min(upTo, s.next - 1 + FILL_MAX);
     s.filling = (async () => {
-      // 구멍 구간 [next, upTo]만 한 번에 읽는다
-      const rows = await readEvents(this.o.db, wid, s.next - 1, upTo, upTo - s.next + 1);
-      for (const e of rows) s.pending.set(e.seq, e);
-      // DB에도 없는 seq(보관 기간 경과 등)는 건너뛴다
-      if (!s.pending.has(s.next)) s.next = Math.min(...s.pending.keys());
-      this.o.logger.warn({ wid, filled: rows.length }, 'gateway filled event gap from db');
+      const from = s.next - 1;
+      const rows = await readEvents(this.o.db, wid, from, upTo, upTo - from);
+      for (const e of rows) if (e.seq >= s.next) s.pending.set(e.seq, e);
+      if (!s.pending.has(s.next)) {
+        const known = [...s.pending.keys()];
+        // 구간 안의 seq가 DB에 하나도 없으면 upTo 다음으로 넘어간다
+        s.next = known.length ? Math.min(...known) : Math.max(s.next, upTo + 1);
+      }
+      if (rows.length > 0)
+        this.o.logger.warn({ wid, filled: rows.length, reason }, 'gateway filled events from db');
     })()
       .catch((err) => this.o.logger.error({ err: loggableError(err), wid }, 'gap fill failed'))
       .finally(() => {
         s.filling = undefined;
         this.drain(wid);
       });
+    await s.filling;
+    if (target > upTo && s.next > upTo) await this.fillTo(wid, target, reason);
+  }
+
+  /** 정렬기를 upTo 다음으로 옮기고, 그 구간을 받지 못한 구독자(커서 < upTo)에게 resync를 요구한다 (구간을 메우지 않는다) */
+  private skipTo(wid: string, upTo: number, reason: string) {
+    const s = this.seqs.get(wid);
+    if (!s) return;
+    const skipped = upTo - (s.next - 1);
+    for (const k of [...s.pending.keys()]) if (k <= upTo) s.pending.delete(k);
+    s.next = upTo + 1;
+    let n = 0;
+    for (const conn of this.conns) {
+      const sub = conn.subs.get(wid);
+      // 이미 그 구간 뒤에 있는 구독자(건너뛴 뒤 bootstrap 커서로 붙은 연결 등)는 빠진 것이 없다
+      if (!sub || sub.cursor >= upTo) continue;
+      sub.cursor = upTo;
+      sub.replaying = false;
+      sub.queue = [];
+      this.send(conn, { t: 'resync_required', wid });
+      n++;
+    }
+    this.o.logger.warn(
+      { wid, skipped, upTo, subscribers: n, reason },
+      'gateway gap too large, resync subscribers',
+    );
+    this.drain(wid);
+  }
+
+  /** 정렬기 위치가 DB 카운터보다 뒤인 워크스페이스를 메운다 (구독 재연결, 정렬기 생성, 주기 안전망) */
+  private async catchUp(
+    wids: string[],
+    reason: string,
+    opts: { settle?: boolean } = {},
+  ): Promise<void> {
+    if (wids.length === 0) return;
+    const rows = await this.o.db
+      .select({ wid: workspaceEventCounters.workspaceId, lastSeq: workspaceEventCounters.lastSeq })
+      .from(workspaceEventCounters)
+      .where(inArray(workspaceEventCounters.workspaceId, wids));
+    let behind = rows.filter(({ wid, lastSeq }) => {
+      const s = this.seqs.get(wid);
+      return !!s && Number(lastSeq) >= s.next;
+    });
+    // 주기 확인은 방금 커밋돼 PUBLISH가 오는 중인 이벤트와 구분하려고 잠깐 기다렸다 다시 본다
+    if (opts.settle && behind.length > 0) {
+      await new Promise((r) => setTimeout(r, GAP_WAIT_MS));
+      behind = behind.filter(
+        ({ wid, lastSeq }) => Number(lastSeq) >= (this.seqs.get(wid)?.next ?? Infinity),
+      );
+    }
+    await Promise.all(behind.map(({ wid, lastSeq }) => this.fillTo(wid, Number(lastSeq), reason)));
+  }
+
+  private async catchUpAll(reason: string) {
+    if (this.closing) return;
+    // 구독자가 있는 워크스페이스만 (정렬기는 남아 있어도 연결이 없으면 보낼 곳이 없다)
+    const wids = [...this.seqs.keys()].filter((w) => [...this.conns].some((c) => c.subs.has(w)));
+    await this.catchUp(wids, reason, { settle: reason === 'periodic' }).catch((err: unknown) =>
+      this.o.logger.warn({ err: loggableError(err), reason }, 'gateway catch-up failed'),
+    );
   }
 
   // ── 전달 (권한 필터) ─────────────────────────────────

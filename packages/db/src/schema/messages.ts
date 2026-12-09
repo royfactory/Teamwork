@@ -64,6 +64,12 @@ export const messages = pgTable(
       .on(t.threadRootId, t.seq)
       .where(sql`${t.threadRootId} IS NOT NULL`),
     index('messages_author').on(t.workspaceId, t.userId, t.createdAt.desc()),
+    // 03 §17 Q3 삭제 본문 정리 대상(지운 지 30일). 본문을 지우면 인덱스에서 빠진다 (0017)
+    index('messages_deleted_unpurged')
+      .on(t.deletedAt)
+      .where(
+        sql`${t.deletedAt} IS NOT NULL AND (${t.contentJson} IS NOT NULL OR ${t.contentText} <> '')`,
+      ),
     check('messages_kind', sql.raw(`kind IN (${oneOf(MESSAGE_KINDS)})`)),
     check('messages_system_user', sql`(${t.kind} = 'system') = (${t.userId} IS NULL)`),
     check('messages_thread_flag', sql`NOT ${t.alsoSendToChannel} OR ${t.threadRootId} IS NOT NULL`),
@@ -165,6 +171,10 @@ export const files = pgTable(
     index('files_channel_list')
       .on(t.channelId, t.createdAt.desc())
       .where(sql`${t.deletedAt} IS NULL AND ${t.messageId} IS NOT NULL`),
+    // 03 §17 Q3 삭제 본문 정리·MSG-06 삭제에서 메시지의 첨부 찾기 (0017)
+    index('files_message')
+      .on(t.messageId)
+      .where(sql`${t.messageId} IS NOT NULL`),
     index('files_unattached')
       .on(t.createdAt)
       .where(sql`${t.messageId} IS NULL`),

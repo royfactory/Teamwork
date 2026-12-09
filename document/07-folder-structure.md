@@ -1,7 +1,7 @@
 # 폴더 구조 및 개발 작업 환경
 
 > 기준 문서: [04-architecture.md](./04-architecture.md) §4 (이 문서가 §4를 상세화한다)
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M4 점검, `apps/desktop` 실제 구조, ADM 점검, UX 단계 점검) · 상태: **확정 (v1.5)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M4 점검, `apps/desktop` 실제 구조, ADM 점검, UX 단계 점검, 11주차 안정화 점검) · 상태: **확정 (v1.6)**
 
 ---
 
@@ -16,7 +16,7 @@ sae-a-weave/
 │   ├── skills/                  # 반복 작업 절차 (§4)
 │   └── agents/                  # 역할별 서브에이전트 (§5)
 ├── .github/workflows/ci.yml     # lint · format · typecheck · test · build + pg_bigm 이미지 검사
-├── document/                    # 설계 문서 00~07 (진실의 원천), pdf/ = 읽는 판
+├── document/                    # 설계 문서 00~09 (진실의 원천, 09 = 운영), pdf/ = 읽는 판
 │   └── CLAUDE.md
 │
 ├── apps/
@@ -56,19 +56,21 @@ sae-a-weave/
 │       ├── CLAUDE.md
 │       ├── scripts/dev.mjs      # 개발 모드: tsc --watch + 역할 3개 node --watch
 │       ├── src/
-│       │   ├── main.ts          # 역할 분기
-│       │   ├── config.ts        # 환경변수 검증 (Zod). process.env는 여기서만 읽는다
+│       │   ├── main.ts          # 역할 분기, SIGTERM·SIGINT graceful shutdown 한 곳 (09 §3.2)
+│       │   ├── config.ts        # 환경변수 검증 (Zod). process.env는 여기서만 읽는다. 운영 기동 거부 productionIssues (09 §2)
 │       │   ├── app.module.ts    # Nest 루트 모듈 (api 역할)
 │       │   ├── roles/           # api.ts, gateway.ts, worker.ts — 역할별 시작 코드
 │       │   ├── modules/         # 도메인 모듈: auth, users, workspaces, invites, channels, messages, threads,
-│       │   │                    # reactions, files, search, notifications, activity, drafts, sync(RT-03 REST 폴백), health
-│       │   │                    # (ADM 관리 API는 workspaces/ 안: workspace-admin.controller·service, workspace.repo)
+│       │   │                    # reactions, files, search, notifications, activity, drafts, sync(RT-03 REST 폴백),
+│       │   │                    # health(liveness·readiness health.ts, Prometheus metrics.controller.ts)
+│       │   │                    # (ADM 관리 API는 workspaces/ 안: workspace-admin.controller·service, workspace.repo,
+│       │   │                    #  감사 로그 audit.repo.ts recordAudit, 09 §4.4)
 │       │   ├── realtime/
 │       │   │   ├── publisher/   # 커밋 후 Redis PUBLISH, events 기록 헬퍼
 │       │   │   ├── gateway/     # WebSocket 서버, 구독 필터, 구멍 보충, heartbeat, 알림 한 곳 전달
 │       │   │   ├── replay/      # 재전송 규칙(범위·권한 필터·resync): gateway와 GET /sync 공통 (04 §7.5)
 │       │   │   └── presence/    # 프레즌스 계산 (04 §8.6)
-│       │   ├── jobs/            # jobs 아웃박스 처리기(PostgreSQL, 레인별 동시 실행), 알림·메일·파일 처리, cron
+│       │   ├── jobs/            # jobs 아웃박스 처리기(runner.ts, 레인별 동시 실행, 외부 처리기 임대), 알림·메일·파일 처리, cron(`cron.ts`), 보관 기간 정리(`retention.ts`, 05 §3.9)
 │       │   └── common/
 │       │       ├── permission/  # 권한 정책 테이블 + can() (03 §12)
 │       │       ├── auth/        # 인증 가드, 워크스페이스 멤버십 확인
@@ -77,12 +79,17 @@ sae-a-weave/
 │       │       ├── defaults/    # provisional.ts: 사람이 확정하지 않은 결정의 잠정 기본값 한 곳 (08 §2)
 │       │       ├── security/    # csrf.ts: 쿠키 경로(/auth/login·refresh) Origin 검사 (ADM-04)
 │       │       ├── validation/  # Zod 파이프
-│       │       ├── infra/       # DB·Redis 연결, 로거, DI 토큰
+│       │       ├── infra/       # DB·Redis 연결(connections), 로거(logger, 값 가림), DI 토큰, Provider 생성
+│       │       │                # request-context.ts(요청 문맥 requestId·userId·workspaceId), lifecycle.ts(draining 상태),
+│       │       │                # ops-http.ts(Gateway·Worker의 /health·/health/ready·/metrics)
+│       │       ├── metrics/     # metrics.ts: Prometheus 카운터·게이지·히스토그램 직접 구현, 토큰 검사 (09 §5)
 │       │       └── rate-limit/
 │       └── test/
 │           ├── integration/     # Testcontainers (PG, Redis, SeaweedFS). 마일스톤별 m1~m4, adm, *-qa, *-security,
-│           │                    # adm03-all-routes(모든 REST 경로 열거), ch06-readonly, noti05-dnd
-│           └── realtime/        # 다중 클라이언트, 재연결, 구멍 보충, adm03-event-audience(모든 이벤트 audience)
+│           │                    # adm03-all-routes(모든 REST 경로 열거), ch06-readonly, noti05-dnd, ux07-locale,
+│           │                    # ops(종료·헬스·로그·감사·메트릭), rt-chaos(재연결·유실 카오스 11개), noti04-external-lease
+│           └── realtime/        # 다중 클라이언트, 재연결, 구멍 보충, adm03-event-audience(모든 이벤트 audience),
+│                                # rt02-sequencer-start, rt02-gap-too-large, rt03-cursor-ahead
 │                                # (권한 정책 테스트는 소스 옆 common/permission/policy.test.ts)
 │
 ├── packages/
@@ -101,7 +108,7 @@ sae-a-weave/
 │   │   ├── src/seed/            # 결정적 개발 시드
 │   │   ├── src/cli/             # migrate, seed CLI
 │   │   ├── src/testing/         # Testcontainers 헬퍼
-│   │   └── migrations/          # 0000 확장 → 0001 Drizzle 생성 → 0002 직접 SQL … 0014 (05 §6)
+│   │   └── migrations/          # 0000 확장 → 0001 Drizzle 생성 → 0002 직접 SQL … 0016 감사 로그 … 0017 보관 정리 인덱스 (18개, 05 §6)
 │   ├── providers/               # Storage/Mail/Push/Search(postgres) 구현됨. Auth(Entra 연결 때)는 아직 빈 폴더 (04 §9)
 │   ├── editor/                  # Tiptap 확장 + 메시지 렌더러 (렌더러는 여기에만 둔다)
 │   │   └── src/{extensions,renderer}
@@ -128,7 +135,9 @@ sae-a-weave/
     ├── e2e/                     # Playwright (브라우저 2개 동시). specs/m1~m4-*.spec.ts, specs/adm-*.spec.ts(+ 도우미 adm.ts),
     │                            # specs/ux-04-responsive·ux-07-language·ux-a11y(axe-core), specs/perf/(WEAVE_E2E_PERF=1).
     │                            # 여러 에이전트가 동시에 돌릴 때는 각자 --output 폴더를 쓴다(tests/CLAUDE.md)
-    └── load/                    # (예정, 11주차) k6 WebSocket 2,000 연결 — 아직 비어 있음
+    └── load/                    # k6 부하·카오스 (README.md에 절차·결과). instance.sh(분리된 부하 인스턴스 4100·4101),
+                                 # ws-fanout.js·ws-ramp.js, lib/weave.js, prep/(사용자 2,000명·로그인), run.sh,
+                                 # sample-procs.mjs·sample-pg.sh(CPU·잠금 대기 샘플), chaos/(run-case.sh, chaos-client.mjs)
 ```
 
 > 04 §4에 있던 `apps/mock-services/`는 만들지 않는다. Mock OAuth는 `infra/docker-compose.yml`의 컨테이너로 대신한다.

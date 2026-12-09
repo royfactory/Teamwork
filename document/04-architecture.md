@@ -1,7 +1,7 @@
 # 시스템 아키텍처 및 API 설계 (MVP)
 
 > 기준 문서: [02-mvp-scope.md](./02-mvp-scope.md), [03-requirements.md](./03-requirements.md)
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, M4 데스크톱 보안 검토·QA 점검, ADM 점검, UX 단계 점검) · 상태: **초안 (v0.6)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, M4 데스크톱 보안 검토·QA 점검, ADM 점검, UX 단계 점검, 11주차 OPS 안정화: 09 운영 문서, 안정화 점검, C7 보관 기간 정리 §8.7) · 상태: **초안 (v0.8)**
 > 상세 테이블 정의는 `05-erd.md`에서 다룬다. 이 문서에는 아키텍처를 이해하는 데 필요한 정도만 적는다.
 
 ---
@@ -216,12 +216,21 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 | 읽기 전용 DM (CH-06) | 상대가 비활성화됐거나 나간 1:1 DM에 보내기·답글·편집·리액션 추가·첨부 → `403 CONVERSATION_READ_ONLY`, `details.reason` = `peer_deactivated` \| `peer_left`. 대화방은 보이므로 404가 아니다. 읽기·내 메시지 삭제·리액션 취소는 된다 |
 | Rate limit | `429` + `Retry-After` 헤더. 사용자별: 메시지 전송·편집 초당 5건, 채널 생성 분당 20, DM 열기·멤버 추가 분당 30, 워크스페이스 생성 시간당 5, `PATCH /me` 분당 20, WS 티켓 분당 30, `GET /sync` 분당 120. IP별: 로그인 분당 30. 클라이언트 IP는 `WEAVE_TRUST_PROXY`로 지정한 프록시의 `X-Forwarded-For`만 믿는다(기본: 믿지 않음) |
 | 이벤트 커서 | 변경 API의 응답 헤더 `X-Event-Seq`. 클라이언트가 자기 변경을 중복 적용하지 않게 한다 |
-| 보안 헤더 (ADM-04) | API: helmet(CSP `default-src 'none'`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, 운영 HSTS) + JSON 응답 `Cache-Control: no-store`. 웹 문서: `packages/shared/src/security/headers.ts`의 `webSecurityHeaders()`(CSP, HSTS, nosniff, Referrer-Policy, Permissions-Policy, COOP) 한 곳에서 만들고 serve-proxied·`vite preview`·운영 호스팅이 같은 값을 쓴다(`apps/web/scripts/security-headers.mjs`: 환경 → 옵션, `--nginx`/`--json` 출력, 운영 https 모드는 API·게이트웨이·스토리지 주소가 없으면 실패. 예시 `apps/web/deploy/nginx-security-headers.conf.example`). `frame-src`는 FILE-03 PDF 미리보기 iframe을 위해 스토리지 origin만(개발 VM은 같은 origin의 중계 경로 `{기준 경로}s3/`만) 연다 — `'self'`는 열지 않는다. 📝 보정(2026-12-09 보안 검토): 처음 정책은 `frame-src 'none'`이라 PDF 미리보기를 막았다. 지금은 웹 스크립트(`withFrameSources`)가 이 지시어를 바꾸며, 공유 정책(`frameSources` 옵션)으로 옮기고 낡은 주석("PDF는 새 창으로")을 고치는 일이 남았다(공용 파일 수정 권한 확인 대기, 00 §3.4 C4, 08 D-SHARED). vite dev(5173)는 Fast Refresh 인라인 스크립트 때문에 CSP를 붙이지 않는다 |
+| 보안 헤더 (ADM-04) | API: helmet(CSP `default-src 'none'`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, 운영 HSTS) + JSON 응답 `Cache-Control: no-store`. 웹 문서: `packages/shared/src/security/headers.ts`의 `webSecurityHeaders()`(CSP, HSTS, nosniff, Referrer-Policy, Permissions-Policy, COOP) 한 곳에서 만들고 serve-proxied·`vite preview`·운영 호스팅이 같은 값을 쓴다(`apps/web/scripts/security-headers.mjs`: 환경 → 옵션, `--nginx`/`--json` 출력, 운영 https 모드는 API·게이트웨이·스토리지 주소가 없으면 실패. 예시 `apps/web/deploy/nginx-security-headers.conf.example`). `frame-src`는 FILE-03 PDF 미리보기 iframe을 위해 스토리지 origin만(개발 VM은 같은 origin의 중계 경로 `{기준 경로}s3/`만) 연다 — `'self'`는 열지 않는다. 📝 보정(2026-12-09 보안 검토): 처음 정책은 `frame-src 'none'`이라 PDF 미리보기를 막았다. 지금은 웹 스크립트(`withFrameSources`)가 이 지시어를 바꾸며, 공유 정책(`frameSources` 옵션)으로 옮기고 낡은 주석("PDF는 새 창으로")을 고치는 일이 남았다(공용 파일 수정 권한 확인 대기, 00 §3.5 C4, 08 D-SHARED). vite dev(5173)는 Fast Refresh 인라인 스크립트 때문에 CSP를 붙이지 않는다 |
 | 전송 (ADM-04) | 운영은 HTTPS/WSS만. `NODE_ENV=production`이면 `WEAVE_WEB_ORIGIN`·`WEAVE_PUBLIC_API_URL`이 https가 아니거나 `WEAVE_COOKIE_SECURE=false`면 기동하지 않는다. TLS는 앞단(로드밸런서)에서 끝낸다 |
 
 ### 6.2 엔드포인트 목록
 
 > 구현 현황(2026-12-09 점검): 아래 표에서 **아직 코드에 없는 경로**는 AUTH-01·03·04(`/auth/signup`·`verify-email`·`password/*`·`sso/*`, Entra 연결 때)와 `/workspaces/discover`(WS-04)다. 나머지는 컨트롤러와 일치한다(`GET /sync`는 2026-12-09, ADM 단계의 워크스페이스 설정·멤버 관리 경로는 2026-12-09 ADM 구현).
+
+**운영 (OPS, 09 §3·§5)** — 리버스 프록시에서 외부로 내보내지 않는다
+| Method | Path | 설명 | ID |
+|---|---|---|---|
+| GET | `/health` | liveness. 의존성을 보지 않고 언제나 200 `HealthResponse { checks: {} }` | OPS |
+| GET | `/health/ready` | readiness. postgres·redis·storage + 종료 중 아님, 하나라도 down이면 503 | OPS |
+| GET | `/metrics` | Prometheus 텍스트. `Authorization: Bearer <WEAVE_METRICS_TOKEN>`만, 아니면(토큰 미설정 포함) 404 | OPS |
+
+> Gateway(`:4001`)와 Worker(`:4002`, `WEAVE_WORKER_PORT`)도 `/health`·`/health/ready`·`/metrics`를 같은 규칙으로 낸다(접두어 `/api/v1` 없음). 📝 **보정(2026-12-09 OPS)**: `/health`는 원래 postgres·redis를 보고 503을 냈다. liveness가 의존성을 보면 DB 장애 때 모든 인스턴스가 재시작되므로 readiness로 나눴다(응답 모양은 같다).
 
 **인증 / 계정 (AUTH)**
 | Method | Path | 설명 | ID |
@@ -442,13 +451,21 @@ API 트랜잭션
         │
         ▼
   Gateway: 워크스페이스 채널을 구독한다. 워크스페이스의 모든 이벤트를 받으므로 seq가 연속인지 직접 검사한다
-           - 구멍이 생기면 500ms 기다린 뒤 DB events에서 빠진 구간을 읽어 채운다
+           - 구멍이 생기면 **구멍을 처음 본 때부터** 500ms 뒤 DB events에서 빠진 구간을 읽어 채운다 (이벤트가 와도 타이머를 다시 걸지 않는다)
+           - 정렬기를 처음 만들 때(재시작 직후 첫 구독), 구독 연결이 다시 붙었을 때, 5초마다: DB 카운터와 비교해 뒤처졌으면 메운다
            - seq 순서대로 정렬한 다음, 연결별로 권한을 걸러서 보낸다
            - audience가 channel이면 연결의 사용자가 그 채널 멤버인지 메모리 캐시로 확인
            - 멤버십 캐시는 channel.member_* 이벤트로 갱신
 ```
 - `audience` 필드: `{ kind: "workspace" }`, `{ kind: "channel", channelId }`, `{ kind: "user", userId }`
 - **발행이 유실되는 경우**: 커밋은 됐는데 PUBLISH 전에 프로세스가 죽을 수 있다. 이때 **Gateway**가 seq 구멍으로 유실을 감지하고 DB에서 보충한다. 클라이언트는 권한으로 걸러진 이벤트만 받으므로 seq가 건너뛰는 게 정상이다. 그래서 구멍 감지는 클라이언트가 아니라 Gateway의 책임이다. 추가로 Worker가 1초마다 `published_at IS NULL`인 이벤트를 다시 보내는 보조 장치를 둔다.
+- **Gateway 보충 규칙 (2026-12-09 안정화 QA 보정, `rt-chaos.test.ts`)**:
+  - 📝 **보정 1**: 예전에는 이벤트가 올 때마다 500ms 타이머를 다시 걸어, 500ms보다 자주 이벤트가 오는 바쁜 워크스페이스에서 구멍 보충이 트래픽이 멈출 때까지 미뤄졌다(빠진 이벤트 뒤의 모든 이벤트가 붙잡힘). 이제 타이머는 구멍을 처음 본 때부터 재고, 구멍이 메워지면 끈다.
+  - 📝 **보정 1a**: 정렬기는 그 워크스페이스의 첫 구독 때 DB `last_seq`로 만든다. 예전에는 정렬기가 없는 워크스페이스의 PUBLISH를 버려서, 구독이 `last_seq`를 읽은 뒤 정렬기를 만들기 전에 발행된 이벤트가 다음 이벤트가 올 때까지(QA에서 34~42초) 전달되지 않았다. 이제 정렬기를 **만든 뒤** 카운터를 다시 읽어 그 사이를 DB에서 메운다(그 뒤 PUBLISH는 정렬기가 받는다). 근거 `test/realtime/rt02-sequencer-start.test.ts`.
+  - 📝 **보정 2**: Redis 구독 연결이 끊겼다 붙으면 그 사이 PUBLISH는 사라진다. 예전에는 다음 이벤트가 구멍을 드러낼 때까지 기다렸다. 이제 다시 구독이 끝난 뒤(ioredis `ready`는 PSUBSCRIBE를 다시 보내기 전에 나오므로 한 틱 뒤 같은 연결의 PING 응답을 기다린다) 정렬기마다 DB 카운터와 비교해 메운다.
+  - 안전망: 5초마다 구독자가 있는 워크스페이스의 카운터와 정렬기 위치를 비교하고, 500ms 뒤에도 뒤처져 있으면(PUBLISH가 오는 중인 것과 구분) 메운다. 마지막 이벤트의 PUBLISH만 빠진 경우(다음 이벤트가 없음)도 늦어도 약 5.5초 안에 간다. 보충 한 번은 2,000건까지 읽고 남으면 이어서 읽는다.
+  - DB에서 읽은 이벤트와 늦게 온 PUBLISH가 겹치면 정렬기가 `seq < next`로 버린다(중복 없음).
+  - 📝 **보정(2026-12-09 보안 검토 L6)**: 메울 구간이 재전송 한도(`MAX_REPLAY` 1만 건)보다 크면 DB에서 읽지 않는다. 정렬기를 그 구간 뒤로 옮기고, 그 구간을 받지 못한(커서가 구간 끝보다 앞인) 구독자에게 `resync_required`를 보낸다(이미 구간 뒤의 커서로 붙은 연결은 보내지 않는다)(재연결의 1만 건 규칙과 같다, §7.5 4). 근거 `test/realtime/rt02-gap-too-large.test.ts`.
 - `events` 테이블은 **48시간만 보관**한다(일 단위 파티션, 오래된 파티션은 DROP).
 
 > 📝 **03 요구사항 보정**: RT-02는 원래 "사용자별 `event_seq`"였는데, 이 설계에서는 **워크스페이스별 seq와 클라이언트의 워크스페이스별 커서**로 구현한다. 사용자마다 이벤트를 따로 쓰면(fan-out on write) 쓰기량이 멤버 수에 비례해 늘어나기 때문이다. 순서 보장과 유실 복구라는 목적은 같다. 03 문서의 RT-02와 RT-03은 이에 맞게 수정했다.
@@ -462,6 +479,8 @@ API 트랜잭션
    - 연속 실패 수는 `onopen`이 아니라 **`ready`를 받았을 때만** 0으로 돌린다. 열리자마자(ready 전) 끊기는 연결도 실패로 세어 백오프가 늘고 폴백이 시작된다.
    - 📝 보정(2026-12-09): M4 QA에서 `onopen`에 실패 수를 지우면 "열리자마자 끊김"이 반복될 때 폴백이 영영 시작되지 않는 버그를 찾아 `ready` 기준으로 바꿨다(`tests/e2e/specs/m4-sync.spec.ts`).
 4. 커서가 보관 기간(48시간) 밖이거나 따라잡을 이벤트가 1만 건을 넘으면 `resync_required`를 보낸다. 클라이언트는 bootstrap을 다시 불러오고 TanStack Query 캐시를 무효화한다.
+   - **커서가 서버의 현재 `last_seq`보다 크면**(정상 운영에서는 생길 수 없다 → DB 복구·손실 있는 장애 조치로 seq가 되감김)도 `resync_required`(`/sync`는 `resyncRequired: true`, `cursor`는 서버 위치)를 보낸다. 그대로 두면 새 이벤트가 클라이언트가 가진 seq를 다시 써서 중복으로 버려진다(조용한 유실). 판정은 `replayStart`의 `ahead`, 메트릭 `weave_cursor_ahead_total{path}`, warn 로그(09 §6.1).
+   - 오탐이 없는 근거(2026-12-09 OPS 결정): 이벤트 seq는 카운터 증가와 같은 트랜잭션에서 정해지고 모든 전달(PUBLISH·재전송·`/sync`)은 **커밋 뒤**에만 한다. 클라이언트가 커서 N을 가졌다면 N은 이미 커밋됐고, 서버는 subscribe·`/sync` 요청을 **받은 뒤** primary에서 새 문장(READ COMMITTED)으로 카운터를 읽으므로(`loadViewerScopes`) 반드시 ≥ N을 본다. Gateway는 정렬기 위치(`next − 1`)와의 큰 값과 비교한다. 따라서 별도 잠금이 필요 없고, 지켜야 할 조건은 **이 값을 읽기 복제본·캐시·요청 전 스냅샷에서 가져오지 않는 것**이다(읽기 복제본으로 옮기는 Phase 2 작업 때 주의). 근거 테스트 `test/realtime/rt03-cursor-ahead.test.ts`(빠른 발행 중 방금 받은 seq로 재구독·`/sync`해도 resync 없음).
 5. 메시지 목록 캐시는 `channel_seq` 기준으로 병합한다. 같은 `id`는 덮어쓰고, 비어 있는 구간은 화면에 다시 보일 때 불러온다.
 6. 끊긴 사이 빠진 워크스페이스(ADM-02 비활성화·WS-06 나가기): Gateway는 지금 멤버인 워크스페이스만 구독하므로 그 `member.deactivated`/`member.left`를 다시 보내지 않는다. 웹은 `ready.cursors`에 없는 **불러온** 워크스페이스마다 bootstrap을 다시 받아 확인하고, 404·403이면 빠진 것으로 처리한다(레일에서 빼고, 보고 있었으면 다른 워크스페이스로 옮기고 안내, 그 wid의 쿼리·전송 대기열·파일 URL 캐시를 버림). 새로고침 뒤 bootstrap이 404·403이어도 일반 오류 화면 대신 같은 처리를 한다.
    - 📝 보정(2026-12-09, 웹 보안 검토): 계약 변경 없이 클라이언트에서 메운다(`socket.ts` `onMissingWorkspaces`, `features/shell/useWorkspaceExit.ts`).
@@ -482,7 +501,9 @@ API 트랜잭션
 - 같은 주기에 연결들의 세션을 한 번에 확인한다(Redis `revoked:{sid}` + DB `sessions` 폐기·만료). `session.revoked` 신호를 놓쳐도 한 주기 안에 끊긴다(코드 4001). 연결을 등록한 직후에도 한 번 확인한다.
 - 요청 로그는 Fastify 기본 로그를 끄고 직접 남긴다. URL의 초대 토큰(`/invites/{token}`)과 쿼리의 `ticket`·`token` 값은 `[redacted]`로 바꾼다.
 - 연결 하나의 처리 오류는 그 연결만 끝낸다(업그레이드 중 503, 연결 후 1011). 처리되지 않은 Promise 거부는 로그만 남기고 프로세스를 유지한다.
-- 배포할 때 연결을 끊으면서 `reconnect` 힌트를 보낸다. 클라이언트는 0~5초 사이 랜덤 시간 뒤에 다시 연결해서 접속이 한꺼번에 몰리지 않게 한다.
+- 배포·종료할 때 열린 연결을 **1012 Service Restart**로 닫는다(재접속 힌트). 클라이언트는 백오프 없이 0~5초 사이 랜덤 시간 뒤에 다시 연결해서 접속이 한꺼번에 몰리지 않게 한다. 종료 중인 게이트웨이는 새 업그레이드를 503으로 거절하고, 3초까지 close 응답을 기다린 뒤 남은 연결을 끊는다(09 §3.2).
+  - 📝 2026-12-09 OPS 점검: 서버는 1012를 보낸다(`ops.test.ts` "OPS-SHUTDOWN gateway…").
+  - 웹(RT-04, `apps/web/src/realtime/socket.ts`, 2026-12-09): 1012면 0~5초 랜덤 뒤 다시 붙고 연속 실패 수(백오프·`/sync` 폴백 기준)에 넣지 않는다. 1012 뒤 5초 동안은 다시 붙는 중이어도 "연결 중…" 배너를 띄우지 않고, 5초 안에 붙지 못하면 그때 띄운다. ready 없이 1012가 연속 3번을 넘으면 보통 백오프(지터 포함 0.5~1 → 1~2 → 2~4 → 4~8초 … 최대 30초, 3번 실패 뒤 `/sync`)로 돌아간다. 테스트 `socket.test.ts` "RT-04 게이트웨이 재시작(1012)"
 
 ---
 
@@ -520,8 +541,8 @@ can(actor, action, resource): Promise<boolean>
 // action: 'channel.read' | 'channel.post' | 'channel.rename' | 'message.delete' | ...
 ```
 - 03 §12 권한 매트릭스를 **코드로 된 정책 테이블 하나**로 옮기고, 같은 테이블로 테스트를 생성한다.
-- 채널 접근 가능 여부(`channel.read`)는 지금 요청마다 DB로 확인한다. Redis 캐시(60초, 멤버십이 바뀌면 무효화)는 부하 테스트(11주차)에서 필요하다고 나오면 넣는다.
-- 📝 보정(2026-12-09): 처음에는 Redis `acl:{wid}:{uid}` 캐시를 두기로 했으나 M3까지 캐시 없이도 성능 목표를 만족해 넣지 않았다. 캐시를 무효화하는 경로가 늘수록 권한 누락 위험이 커지기 때문이다(05 §4.4).
+- 채널 접근 가능 여부(`channel.read`)는 요청마다 DB로 확인한다. **권한 캐시는 두지 않는다**: 11주차 k6 부하(2,000 연결, 초당 50건)에서 캐시 없이 전달 지연 p95 106ms로 목표를 지켰고, CPU 경합 때 병목도 권한 확인이 아니라 이벤트 카운터 잠금이었다(02 §4.1, 09 §7.6).
+- 📝 보정(2026-12-09): 처음에는 Redis `acl:{wid}:{uid}` 캐시(60초)를 두기로 했으나 M3·안정화 측정에서 필요 없어 넣지 않았다. 캐시를 무효화하는 경로가 늘수록 권한 누락 위험이 커지기 때문이다(05 §4.4).
 
 ### 8.3 파일 업로드 (FILE-01 ~ 06)
 ```
@@ -596,7 +617,7 @@ Worker:
  4. 전달 경로 결정 (Redis에 있는 사용자의 클라이언트 상태를 본다)
     - 해당 대화방에 포커스가 있는 클라이언트가 있으면 → 보내지 않는다
     - 연결된 클라이언트가 있으면 → 데스크톱 > 웹 순서로(focus 프레임의 clientType, notifyPermission=granted인 연결만) 고른 1곳에만 ephemeral notification을 보낸다
-    - 그런 연결이 없으면 → 구독마다 notify.push 작업 하나 (작업 트랜잭션 밖에서 보낸다, 전체 5초 제한).
+    - 그런 연결이 없으면 → 구독마다 notify.push 작업 하나 (작업 트랜잭션 밖에서 보낸다, 전체 5초 제한, 임대 방식으로 최소 한 번 — 아래 보정).
       보내기 직전에 그 대화방 멤버인지 다시 확인. gone(404/410)이면 구독 삭제, 그 밖의 실패 5번이면 삭제.
       body는 항상 채운다: 미리보기를 숨겼거나 본문이 없으면 받는 사람 로케일의 일반 문구(서비스 워커는 그대로 띄운다)
     - Web Push endpoint는 허용한 푸시 서비스 호스트(WEAVE_PUSH_ALLOWED_HOSTS)·https·443만. 구독할 때 DNS가 공인 주소인지 보고,
@@ -608,6 +629,9 @@ Worker:
     → 메일 하단에 수신 거부 링크({웹}/unsubscribe/{token}, HMAC = WEAVE_EMAIL_UNSUBSCRIBE_SECRET)
 ```
 > 📝 **보정 (M3 보안 검토)**: Worker는 종류별 레인으로 나눠 돈다 — push(동시 4), mail(2), files(2), notify(2). 한 종류가 막혀도(푸시 서비스 장애, 큰 이미지) 다른 레인은 계속 처리한다. 바깥 네트워크로 나가는 Web Push는 "외부 처리기"로, 작업 행을 먼저 꺼내 커밋한 뒤 트랜잭션 밖에서 보낸다(실패하면 다시 넣는다).
+>
+> 📝 **보정 (2026-12-09 안정화 QA)**: 위 방식은 행 삭제를 먼저 커밋해서, 커밋과 발송 사이에 Worker가 죽으면 그 푸시가 사라졌다("최소 한 번"이 지켜지지 않음). 이제 **임대(lease)** 방식이다: ① 짧은 트랜잭션에서 행을 잠그고 `run_at = now() + 60초`(`EXTERNAL_LEASE_SEC`), `attempts + 1`로 바꿔 커밋(다른 Worker에게 안 보임) → ② 트랜잭션 밖에서 발송 → ③ 성공하면 Redis 완료 표시 `job-sent:{id}`(1시간)를 남기고 행 삭제, 예외면 재시도 일정(지수 백오프). Worker가 ②~③ 사이에 죽으면 60초 뒤 행이 다시 보여 다른 Worker가 보낸다. 다시 가져갈 때 완료 표시가 있으면 보내지 않고 행만 지운다 → 중복은 "보낸 직후 표시를 남기기 전에 죽은" 아주 짧은 구간뿐이고, 그래도 알림 `tag`가 같아 OS 알림은 하나로 바뀐다(NOTI-04). 임대로 5번 되돌아온(처리 중 계속 죽는) 작업은 dead. 근거 `test/integration/noti04-external-lease.test.ts`.
+> - 📝 보정(보안 검토 L5): `notify.push`는 `push.send`가 `ok`·`gone`을 돌려준 **바로 다음**에 완료 표시를 남긴다(그 뒤 구독 정리에서 실패·죽어도 다시 보내지 않는다). 실패 기록은 `WHERE attempts = <임대한 값>`일 때만 한다 — 임대 시간을 넘겨 다른 Worker가 다시 잡았으면 그 임대를 덮어쓰지 않는다.
 
 > 📝 **보정 (M2, 2026-12-08)**: 작업 큐는 처음에 BullMQ로 정했으나, M2에서는 **PostgreSQL `jobs` 아웃박스**(05 §3.8)로 한다.
 > 작업 행을 도메인 쓰기와 같은 트랜잭션에 넣으므로 "커밋은 됐는데 작업 등록 전에 죽는" 유실이 없고, 처리(행 잠금 → 처리 → 삭제 → 이벤트 기록)도 한 트랜잭션이라 정확히 한 번 반영된다. 새 의존성이 없고 통합 테스트에서 같은 코드로 돌릴 수 있다.
@@ -632,10 +656,13 @@ Worker:
 | 90일 지난 Activity 삭제 | 1시간 | NOTI-02 |
 | 방해금지(수동·스케줄) 시작·끝 → `user.updated`(dndUntil). 마지막으로 알린 값은 Redis `dnd:last:{uid}` | 1분 | NOTI-05 |
 | 24시간 안에 붙지 않은 업로드 지움 표시, 완료 뒤 다시 올린 업로드 키 삭제, 지운 지 24시간 지난 파일의 스토리지(원본·썸네일)와 행 삭제 | 1시간 | FILE-01, 05 |
-| 소프트 삭제한 지 30일 지난 메시지 본문 지우기 | 1일 | 03 §17 Q3 |
-| 오래된 events 파티션 DROP | 1일 | §7.4 |
-| 만료된 초대, 세션, 티켓 정리 | 1시간 | WS-03, AUTH-05 |
+| PUBLISH가 빠진 이벤트(`published_at IS NULL`) 다시 보내기 | 1초 | §7.4 |
+| `deleted-message-purge`: 소프트 삭제한 지 30일 지난 메시지 본문 지우기(행은 묘비), 첨부 지움 표시(→ file-cleanup), 남은 `notify.push` 작업 삭제. 배치 500 × 실행당 최대 20, 이벤트 없음 (05 §3.9) | 1시간 | MSG-06, 03 §17 Q3 |
+| events 파티션: 2일 앞까지 미리 만들고, 3일 지난 파티션 DROP | 1시간 | §7.4 |
+| `expired-auth-cleanup`: 만료·폐기 30일 지난 이메일 초대·초대 링크, 7일 지난 세션·`auth_tokens` 삭제 (05 §3.9). WS 티켓은 Redis TTL(30초)로 사라진다 | 1시간 | WS-03, AUTH-05 |
 | 30일 지난 slug 이력(`workspace_slug_history`) 지우기 | 1시간 | WS-05 |
+
+> 📝 **보정(2026-12-09 C7)**: 본문 정리를 1일에서 **1시간**으로 바꿨다. 실행당 상한(1만 건)이 있어 밀린 것을 나눠 처리하고, 재시작이 잦아도 하루를 건너뛰지 않게 하려는 것이다. 두 작업은 Worker 여러 대 중 **하나만** 실행한다: 전용 연결의 `pg_try_advisory_lock`(잡지 못하면 건너뜀, 연결이 끊기면 DB가 풀어 준다). 종료(09 §3.2) 중이면 배치 사이에서 멈추고 지금 배치는 커밋한다. 처리 수는 `weave_retention_purged_total{kind}`와 info 로그(`job`, 건수)로 남긴다.
 
 ---
 
@@ -674,6 +701,12 @@ export interface SearchProvider { /* §8.4 */ }  // 구현: postgres(pg_bigm, AP
 | `WEAVE_DESKTOP_START_URL`·`_AUTH_ORIGINS`·`_STORAGE_ORIGINS` | 비움 | 하위 경로 시작 주소 / SSO IdP·API origin / 파일 저장소 origin (https) |
 | `WEAVE_TRUST_PROXY` | `false` | 프록시 홉 수(예: `1`) 또는 프록시 IP·CIDR 목록. `true`(모두 신뢰)는 받지 않는다 |
 | `WEAVE_JWT_SECRET` | `.env.example`의 개발용 값 | 비밀 저장소 값. 운영에서 개발용 값(`change-me` 포함)이면 기동하지 않는다 |
+| `WEAVE_METRICS_TOKEN` | 비움(`/metrics` 꺼짐) | 비밀 저장소 값(32자+). Prometheus에만 (09 §5) |
+| `WEAVE_WORKER_PORT` · `WEAVE_OPS_HOST` | `4002` (`0`이면 끔) · `127.0.0.1` | Worker 헬스체크·메트릭 포트와 주소(운영 기본 `0.0.0.0`) (09 §3) |
+| `WEAVE_SHUTDOWN_DRAIN_MS` · `WEAVE_SHUTDOWN_TIMEOUT_MS` | `0` · `25000` | `5000`(기본) · 오케스트레이터 유예보다 짧게 (09 §3.2) |
+| `NODE_ENV` · `WEAVE_LOG_LEVEL` | `development` · `info` | `production` · `info` |
+
+> 전체 환경변수 표와 운영 기동 거부 조건은 **09 §2**가 기준이다(이 표는 Provider·보안 관련 요약). `WEAVE_AUTH_OIDC_*`는 `.env.example`에만 있고 서버가 아직 읽지 않는다(Entra 연결 때, 08 R5).
 
 ---
 
@@ -754,12 +787,13 @@ apps/web/src
 - PostgreSQL은 Primary 1대와 읽기 복제본 1대로 구성한다(검색, 히스토리 읽기 부하 분산은 Phase 2). 매일 백업하고 PITR을 켠다.
 - Redis는 단일 노드와 복제본으로 구성한다. 큐 데이터를 보존하기 위해 AOF를 켠다.
 - 리버스 프록시는 WebSocket 업그레이드를 지원해야 하고, idle timeout을 120초 이상으로 잡는다.
+- 배포 구성·헬스체크·graceful shutdown·백업과 복구·장애 대응·베타 전 체크리스트는 **09-operations**에 있다. 마이그레이션은 전진 전용이다(롤백 스크립트 없음, 09 §6.4).
 
 ### 11.3 관측성
 | 항목 | 도구 | 주요 지표 |
 |---|---|---|
-| 로그 | pino (JSON) → 사내 로그 시스템 | `requestId`, `userId`, `workspaceId` 포함 |
-| 메트릭 | Prometheus (`/metrics`) | API p95, WS 연결 수, **이벤트 전달 지연**(커밋→수신), 큐 적체, 발행 누락 재전송 건수 |
+| 로그 | pino (JSON) → 사내 로그 시스템 | `requestId`, `userId`, `workspaceId` 포함(요청 문맥, 09 §4.1), 비밀 값 가림(09 §4.2). 관리 조치는 `audit_logs`(09 §4.4) |
+| 메트릭 | Prometheus (`/metrics`, 토큰) | API p95, WS 연결 수, 이벤트 발행 지연(커밋→PUBLISH), 큐 적체·실패, 발행 누락 재전송 건수 (09 §5). **전달 지연**(커밋→수신)은 부하 테스트·클라이언트 측정 |
 | 트레이싱 | OpenTelemetry | API → DB → Redis → Gateway 구간 |
 | 에러 | Sentry (가정) | web, desktop, server |
 | 클라이언트 | 자체 이벤트 | 메시지 전송→확정 시간, 재연결 횟수, resync 횟수 |
@@ -770,11 +804,11 @@ apps/web/src
 
 | 목표 | 설계상 대응 |
 |---|---|
-| 메시지 전달 p95 ≤ 300ms | REST 처리(~50ms) → 커밋 → Redis PUBLISH → Gateway 필터 → 전송. DB 왕복을 최소화하고, 알림 계산은 Worker로 넘긴다 |
+| 메시지 전달 p95 ≤ 300ms | REST 처리(~50ms) → 커밋 → Redis PUBLISH → Gateway 필터 → 전송. DB 왕복을 최소화하고, 알림 계산은 Worker로 넘긴다. 측정(11주차 k6, 같은 4코어 머신이라 참고용): 2,000 연결·초당 50건 p50 27 · p95 **106** · p99 427ms, 연결 500→1,000→2,000 p95 56→90→132ms. CPU 경합 때 p95 5.5초(병목: `workspace_event_counters` 행 잠금, 09 §7.6). 결과 전체는 02 §4.1 |
 | 채널 진입 p95 ≤ 500ms | `(channel_id, seq)` 인덱스, 50개 페이지, bootstrap 캐시, 이미 방문한 채널은 Query 캐시로 즉시 표시 |
 | 검색 p95 ≤ 1s (100만 건) | pg_bigm GIN 인덱스 + `workspace_id`, 채널 조건 + LIMIT, 3초 statement_timeout. 측정(M4 QA, 메시지 1,000,014건, 검색어별 30회): 전체 p50 249ms · p95 **647ms** · 최대 790ms, 관련도순 "배포" p95 681ms(M3 815ms). `SearchProvider`로 옮긴 뒤에도 느려지지 않았다. 넘으면 Meilisearch로 전환 |
-| 동시 접속 2,000명 | Gateway 2대(각 1만 연결 이상 처리 가능), 상태 없는 API 2대 이상 |
-| 재연결 시 유실 없음 | events 로그 + 커서 + Gateway의 구멍 감지·보충 + `/sync` + resync 폴백 |
+| 동시 접속 2,000명 | Gateway 2대(각 1만 연결 이상 처리 가능), 상태 없는 API 2대 이상. 측정: Gateway 1대에 2,000 연결, RSS 약 165MB(연결당 약 15~25KB, §7.7 예산 50KB 안), CPU 평균 18% |
+| 재연결 시 유실 없음 | events 로그 + 커서 + Gateway의 구멍 감지·보충 + `/sync` + resync 폴백. 카오스 점검(Gateway·Worker·API 강제 종료, Redis 정지, 1만 건 초과, 여러 기기)에서 유실·중복·순서 위반 0 (`rt-chaos.test.ts`, `tests/load/chaos/`) |
 
 ---
 
@@ -787,10 +821,11 @@ apps/web/src
 | **권한** | 정책 테이블에서 자동 생성 | 03 §12의 모든 조합 × REST/WS/검색/파일 경로 (ADM-03). 조합: `common/permission/policy.test.ts`(§12 모든 행 × 역할·관계), 관리 행 HTTP: `test/integration/adm.test.ts`. 경로: `domain.test.ts`·`m2`·`m3`(파일·검색)·`m3-security`(알림)·`m4-qa`(`/sync`)·`test/realtime/gateway.test.ts`. 모든 경로 열거: `test/integration/adm03-all-routes.test.ts`(등록된 REST 경로 전부를 분류표와 대조, 분류하지 않은 새 경로는 실패), 이벤트 audience: `test/realtime/adm03-event-audience.test.ts`(`EVENT_TYPES` 전부, 현재 27종). **새 엔드포인트·이벤트를 추가하면 두 테스트의 분류표에 넣어야 한다** |
 | 보안 헤더 | Playwright | 5180(serve-proxied)의 CSP·nosniff·HSTS(https일 때만), 브라우저 CSP 위반 0건, 쿠키 속성·CSRF(`tests/e2e/specs/adm-04-security.spec.ts`). 운영 HTTPS(Secure 쿠키, WSS, API HSTS)는 운영 연결 때 (08 §4) |
 | 접근성·반응형·언어 (UX) | Playwright + axe-core | `ux-a11y.spec.ts`(주요 화면 WCAG 2.1 A·AA, 라이트·다크·360px·영어), `ux-04-responsive.spec.ts`(360·767·1280px), `ux-07-language.spec.ts`. 번역 키 일치는 단위 `apps/web/src/i18n/locales.test.ts`. 실제 모바일 기기·스크린리더 청취·200% 확대는 사람 확인(08 §4.2) |
-| 실시간 | 다중 클라이언트 시나리오 | 끊김·재연결, 이벤트 순서 뒤바뀜, Gateway 구멍 보충(PUBLISH 누락 주입), 같은 clientMsgId로 재전송 |
+| 실시간 | 다중 클라이언트 시나리오 | 끊김·재연결, 이벤트 순서 뒤바뀜, Gateway 구멍 보충(PUBLISH 누락 주입), 같은 clientMsgId로 재전송. `test/realtime/*`(정렬기 시작 `rt02-sequencer-start`, 큰 구멍 `rt02-gap-too-large`, 커서 앞섬 `rt03-cursor-ahead`), 카오스 `test/integration/rt-chaos.test.ts`(11개), 외부 작업 임대 `noti04-external-lease.test.ts` |
+| 운영 | Vitest 통합 | 헬스·종료(1012, drain)·로그 가림·메트릭 토큰·감사 로그 `test/integration/ops.test.ts`, 운영 기동 거부 `src/config.test.ts` (09) |
 | E2E | Playwright (브라우저 2개 동시) | 핵심 흐름: 가입 → 워크스페이스 → 채널 → 메시지 → 스레드 → 검색 → 알림 |
 | IME | Playwright + 조합 입력 이벤트 | 한글 조합 중 Enter (MSG-01) |
-| 부하 | k6 (WebSocket) | 2,000 연결, 초당 50 메시지에서 전달 지연 p95 측정 |
+| 부하 | k6 (WebSocket) | `tests/load/ws-fanout.js`(2,000 연결, 초당 50 메시지, 전달 지연·유실·중복·순서), `ws-ramp.js`(500→2,000), `chaos/run-case.sh`(프로세스 강제 종료). 개발 서버와 분리된 부하 인스턴스(`instance.sh`)에서 돌린다. 절차·결과는 `tests/load/README.md` |
 | 데스크톱 | Vitest + Playwright Electron | 단위(이동·권한·뱃지·메뉴·업데이트 주기·배포 검사), E2E 가짜 웹(`apps/desktop/e2e/desktop.spec.ts`)과 실제 개발 웹(`real-web.spec.ts`): 알림 브리지, 딥링크, 트레이, 단축키. 설치 파일·서명·실제 자동 업데이트·OS 뱃지 표시는 Windows/macOS 실기기 QA |
 
 ---
@@ -819,7 +854,7 @@ apps/web/src
 | R3 | 사내 IdP 종류 | ✅ **Microsoft Entra ID**로 결정(2026-12-08). 연결 전까지 더미 계정 로그인. OIDC 표준만 사용 | 연결 시점 |
 | R4 | 데스크톱 코드 서명 인증서(Windows Authenticode, Apple 개발자·공증 계정)와 업데이트 피드 서버 | 미확보. 서명 없는 빌드는 자동 업데이트를 받지 못한다(`electron-builder.yml` `verifyUpdateCodeSignature`). `publisherName`은 실제 인증서 CN과 맞춰야 한다 | 사내 베타 전 (00 열린 질문) |
 | R5 | Web Push를 사내망에서 쓸 수 있는지 (외부 푸시 서비스 접근) | 쓸 수 있음. 막히면 데스크톱 알림에 의존 | 6주차 |
-| R6 | 대형 채널(500명 이상) `@channel` 알림 폭주 | Worker 배치 처리 | 부하 테스트 |
+| R6 | 대형 채널(500명 이상) `@channel` 알림 폭주 | Worker 배치 처리. 11주차 k6는 50명 채널로 쟀고 500명 `#general` 시나리오(`TARGET=general`)는 결과가 없다 | 분리된 부하 발생기로 다시 잴 때 (08 T12) |
 
 ---
 
@@ -827,4 +862,5 @@ apps/web/src
 - M1~M4 완료(진행 표는 00). M4에서 데스크톱 셸(§3.2)과 `focus.clientType=desktop` 알림 우선순위(§8.5 4단계)를 Linux VM의 실제 Electron 앱으로 확인했다. 설치 파일·서명·자동 업데이트는 Windows/macOS 실기기 QA가 남았다(R4).
 - ADM(WS-05·06, ADM-01~04) 완료(2026-12-09): 관리 API(§6.2), `member.*`·`workspace.updated` 이벤트(§7.3), 끊긴 사이 빠진 워크스페이스 처리(§7.5 6번), 비활성화는 워크스페이스 단위 차단(§8.1), 웹 보안 헤더(§6.1). WS-04 도메인 자동 가입(`/workspaces/discover`)은 남았다.
 - UX 단계(11주차 전반) 완료(2026-12-09): 좁은 화면 오버레이(§10, 06 §4.2), 화면 언어 계정 저장·`me.updated`(§6.2·§7.3·§7.5 7번), 셸 `setLanguage`(§3.2), 모든 경로 권한 테스트(§13).
-- 다음은 11주차 안정화: k6 부하(§12, `tests/load` 아직 비어 있음)와 권한 캐시 필요 여부(§8.2), 재연결·유실 점검(§7.5), 그다음 사내 베타 준비(운영 HTTPS 확인, 데스크톱 실기기 QA, 08).
+- 11주차 안정화 완료(2026-12-09): k6 부하(§12, 02 §4.1), 카오스 점검과 그 과정에서 고친 보충 규칙(§7.4), 커서 앞섬 resync(§7.5 4), 1012 재접속(§7.7), 외부 작업 임대(§8.5), 운영 경로(§6.2 OPS), 운영 문서 09. 권한 캐시는 두지 않기로 했다(§8.2).
+- 다음은 사내 베타 준비: 운영 환경이 정해지면 09 §9 체크리스트(B1~B14), 분리된 부하 발생기로 재측정(08 T12), 운영 HTTPS 확인, 데스크톱 실기기 QA, Entra 연결(08).

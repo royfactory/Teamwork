@@ -4,7 +4,9 @@
   - 실시간 기능은 **브라우저 컨텍스트 2개 이상**으로 검증한다(보내는 사람과 받는 사람)
   - 한글 IME는 `compositionstart/update/end` 이벤트를 흉내 내서 검증한다 (MSG-01)
   - 데스크톱은 Playwright `_electron`으로 알림 브리지, 딥링크, 트레이를 검증한다
-- `load/`: k6. WebSocket 2,000 연결, 초당 50 메시지일 때 전달 지연 p95 ≤ 300ms (02 §4)
+- `load/`: k6. WebSocket 2,000 연결, 초당 50 메시지일 때 전달 지연 p95 ≤ 300ms (02 §4). 절차·결과는 `load/README.md`
+  - 개발 서버(`pnpm dev`)와 분리된 **부하 인스턴스**(`load/instance.sh`, api 4100·gateway 4101, DB `weave_load`, Redis 6390)에서만 돌린다. 카오스(`load/chaos/run-case.sh`)도 이 인스턴스의 프로세스만 죽인다
+  - 같은 머신에서 잰 수치는 참고용이다. 운영 판단은 분리된 부하 발생기로 다시 잰다(document/08 T12)
 
 ## 규칙
 - 테스트 이름은 요구사항 ID로 시작한다: `test('THR-03 채널에도 보내기 …')`

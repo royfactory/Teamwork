@@ -5,6 +5,7 @@ import { TokenService } from '../../modules/auth/token.service.js';
 import { SessionService } from '../../modules/auth/session.service.js';
 import { DomainError } from '../errors/domain-error.js';
 import { IS_PUBLIC } from './decorators.js';
+import { setRequestContext } from '../infra/request-context.js';
 
 /** 전역 가드: Bearer Access 토큰 검증 + 폐기된 세션 확인 (04 §8.1) */
 @Injectable()
@@ -25,6 +26,8 @@ export class AuthGuard implements CanActivate {
     if (!claims || (await this.sessions.isRevoked(claims.sessionId)))
       throw new DomainError('UNAUTHENTICATED');
     req.auth = claims;
+    // 이 요청의 로그에 userId가 붙는다 (09 §4.1)
+    setRequestContext({ userId: claims.userId });
     return true;
   }
 }

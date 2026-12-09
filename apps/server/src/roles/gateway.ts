@@ -1,18 +1,25 @@
 import { createServer } from 'node:http';
 import { Redis } from 'ioredis';
-import { dependencyChecks, runHealthChecks } from '../modules/health/health.js';
+import { handleOpsRequest } from '../common/infra/ops-http.js';
+import { Gauge, registry } from '../common/metrics/metrics.js';
+import { readinessProbe } from '../modules/health/health.js';
 import { Gateway } from '../realtime/gateway/gateway.js';
 import type { RoleContext } from './context.js';
 
-export async function createGatewayServer({ config, connections, version, logger }: RoleContext) {
+export async function createGatewayServer(
+  { config, connections, version, logger }: RoleContext,
+  opts: { closeGraceMs?: number } = {},
+) {
+  // 09 §3·§5: /health(liveness), /health/ready(postgres·redis·종료 중 아님), /metrics(토큰)
+  const ready = readinessProbe('gateway', version, connections);
   const server = createServer(async (req, res) => {
-    if (req.method === 'GET' && req.url === '/health') {
-      const result = await runHealthChecks('gateway', version, dependencyChecks(connections));
-      res.writeHead(result.status === 'ok' ? 200 : 503, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(result));
-      return;
-    }
-    res.writeHead(404).end();
+    const handled = await handleOpsRequest(req, res, {
+      role: 'gateway',
+      version,
+      ready,
+      metricsToken: config.WEAVE_METRICS_TOKEN,
+    }).catch(() => false);
+    if (!handled && !res.headersSent) res.writeHead(404).end();
   });
   const subscriber = new Redis(config.WEAVE_REDIS_URL, { maxRetriesPerRequest: null });
   const gateway = new Gateway({
@@ -22,7 +29,13 @@ export async function createGatewayServer({ config, connections, version, logger
     logger,
     allowedOrigins: [config.WEAVE_WEB_ORIGIN, ...config.WEAVE_EXTRA_WEB_ORIGINS],
     requireOrigin: config.NODE_ENV === 'production',
+    ...(opts.closeGraceMs !== undefined ? { closeGraceMs: opts.closeGraceMs } : {}),
   });
+  registry.replace(
+    new Gauge('weave_ws_connections', '지금 열린 WebSocket 연결 수 (이 게이트웨이)', () => [
+      [{}, gateway.connectionCount],
+    ]),
+  );
   await gateway.attach(server);
   const close = async () => {
     await gateway.close();

@@ -24,7 +24,7 @@ export function createJobHandlers(o: {
     'file.process': processFile(o.storage),
     'avatar.process': processAvatar(o.storage),
     'workspace_icon.process': processWorkspaceIcon(o.storage),
-    'notify.push': sendPushJob(o.db, o.push),
+    'notify.push': sendPushJob(o.db, o.push, o.redis),
     'notify.email': notifyEmail(o.mail, {
       webOrigin: o.webOrigin,
       unsubscribeSecret: o.unsubscribeSecret,

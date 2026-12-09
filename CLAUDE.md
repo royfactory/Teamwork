@@ -14,6 +14,8 @@
 | `document/05-erd.md` | 테이블, 인덱스, 주요 쿼리(§4), Redis 키(§5) |
 | `document/06-design-system.md` | 색, 글꼴, 컴포넌트 규격, 로고 규정, 제품 이름 |
 | `document/07-folder-structure.md` | 폴더 구조, 의존성 방향, 이름 규칙 |
+| `document/08-human-actions.md` | 사람이 결정·준비할 일과 잠정 기본값 |
+| `document/09-operations.md` | 배포·헬스·로그·지표·백업·장애 대응, 베타 체크리스트 |
 
 ## 저장소 구조
 

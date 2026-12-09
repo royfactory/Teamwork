@@ -194,6 +194,14 @@ const q = (s: string) => `?q=${encodeURIComponent(s)}`;
 const ROUTES: Record<string, RouteSpec> = {
   // ── public (로그인 불필요)
   'GET /health': { kind: 'public', why: '헬스체크. 상태만 돌려주고 테넌트 데이터가 없다' },
+  'GET /health/ready': {
+    kind: 'public',
+    why: 'readiness(09 §3). 의존성 up/down만 돌려주고 테넌트 데이터가 없다',
+  },
+  'GET /metrics': {
+    kind: 'public',
+    why: 'Prometheus(09 §5). 세션이 아니라 WEAVE_METRICS_TOKEN Bearer로만 열리고 아니면 404 — ops.test.ts',
+  },
   'POST /auth/login': { kind: 'public', why: '로그인 (IP당 분당 30)' },
   'POST /auth/refresh': { kind: 'public', why: 'Refresh 쿠키로만 인증 (CSRF Origin 검사)' },
   'GET /avatars/:uid/:version/:file': {

@@ -37,7 +37,7 @@ class FakeWS {
   }
 }
 vi.stubGlobal('WebSocket', FakeWS);
-const { realtime, cursors } = await import('./socket');
+const { realtime, cursors, useSocketStatus } = await import('./socket');
 
 const LOADED = 'w-loaded';
 const boot = {
@@ -362,5 +362,77 @@ describe('RT-01 / WS-02 실시간 연결', () => {
     } finally {
       mock.mockImplementation(async () => ({ ticket: 't' }));
     }
+  });
+
+  describe('RT-04 게이트웨이 재시작(1012)', () => {
+    afterEach(() => vi.restoreAllMocks());
+    const ticketCalls = async () => {
+      const { api } = await import('../api/client');
+      return (api as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(
+        (c) => c[1] === '/realtime/ticket',
+      ).length;
+    };
+    const ready = () => {
+      FakeWS.last!.open();
+      FakeWS.last!.frame({ t: 'ready', cursors: {} });
+    };
+
+    it('RT-04 1012면 0~5초 지터 뒤 다시 붙고, 그 사이 "연결 중…" 배너(reconnecting)를 띄우지 않는다', async () => {
+      ready();
+      vi.spyOn(Math, 'random').mockReturnValue(0.6); // 3초
+      const before = await ticketCalls();
+      FakeWS.last!.onclose?.({ code: 1012 });
+      expect(useSocketStatus.getState().status).toBe('connecting');
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(await ticketCalls()).toBe(before);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(await ticketCalls()).toBe(before + 1);
+      expect(useSocketStatus.getState().status).toBe('connecting');
+      ready();
+      expect(useSocketStatus.getState().status).toBe('open');
+      // 붙은 뒤에는 5초가 지나도 배너로 바뀌지 않는다
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(useSocketStatus.getState().status).toBe('open');
+    });
+
+    it('RT-04 1012 뒤 5초 안에 붙지 못하면 그때 배너를 띄운다 (재연결 실패도 그 전에는 조용히)', async () => {
+      ready();
+      vi.spyOn(Math, 'random').mockReturnValue(0.1); // 0.5초
+      FakeWS.last!.onclose?.({ code: 1012 });
+      await vi.advanceTimersByTimeAsync(600);
+      await vi.waitFor(() => expect(FakeWS.last).not.toBeNull());
+      FakeWS.last!.onclose?.({ code: 1006 }); // 새 게이트웨이가 아직 안 떴다
+      expect(useSocketStatus.getState().status).toBe('connecting');
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect(useSocketStatus.getState().status).toBe('reconnecting');
+    });
+
+    it('RT-04 1012는 연속 실패 수에 넣지 않는다: 여러 번 와도 /sync 폴백으로 넘어가지 않는다', async () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      for (let i = 0; i < 3; i++) {
+        FakeWS.last!.onclose?.({ code: 1012 });
+        await vi.advanceTimersByTimeAsync(10);
+        await vi.waitFor(() => expect(FakeWS.last).not.toBeNull());
+        ready(); // 매번 다시 붙는다 → 연속 1012 수도 0으로
+      }
+      expect(realtime.syncFallbackActive).toBe(false);
+    });
+
+    it('RT-04 1012가 ready 없이 연속 3번을 넘으면 보통 백오프로 돌아간다', async () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      const before = await ticketCalls();
+      for (let i = 0; i < 3; i++) {
+        FakeWS.last!.onclose?.({ code: 1012 });
+        await vi.advanceTimersByTimeAsync(10); // 지터 0 → 바로 다시
+        await vi.waitFor(() => expect(FakeWS.last).not.toBeNull());
+        FakeWS.last!.open(); // 열리지만 ready 전에 또 1012
+      }
+      expect(await ticketCalls()).toBe(before + 3);
+      FakeWS.last!.onclose?.({ code: 1012 }); // 4번째 → 백오프(attempt 0 → 0.5~1초, random 0이면 0.5초)
+      await vi.advanceTimersByTimeAsync(10);
+      expect(await ticketCalls()).toBe(before + 3);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await ticketCalls()).toBe(before + 4);
+    });
   });
 });

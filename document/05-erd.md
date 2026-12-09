@@ -1,7 +1,7 @@
 # 데이터베이스 설계 (ERD)
 
 > 기준 문서: [03-requirements.md](./03-requirements.md), [04-architecture.md](./04-architecture.md) §5
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, ADM 점검, UX 단계 점검: `users.locale`·0014) · 상태: **초안 (v0.5)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, ADM 점검, UX 단계 점검: `users.locale`·0014, OPS: `audit_logs`·0015·0016, 안정화 점검: 외부 작업 임대·`job-sent`, C7: 보관 기간 §3.9·0017) · 상태: **초안 (v0.7)**
 > DB: PostgreSQL 17 + 확장 `pg_bigm`, `citext` · ORM: Drizzle (`packages/db`)
 
 ---
@@ -42,6 +42,8 @@ erDiagram
     workspaces ||--o{ workspace_invites : ""
     workspaces ||--o{ invite_links : ""
     workspaces ||--o{ workspace_slug_history : ""
+    workspaces ||--o{ audit_logs : "관리 감사"
+    users ||--o{ audit_logs : "조치한 사람·대상"
 ```
 
 **2-B. 대화방 · 메시지 · 파일**
@@ -85,7 +87,7 @@ erDiagram
 | 도메인 | 테이블 | 대략적인 행 수 (1년, 사용자 2,000명 기준) |
 |---|---|---|
 | 계정 | `users`, `auth_identities`, `sessions`, `auth_tokens`, `push_subscriptions` | 수천 ~ 수만 |
-| 워크스페이스 | `workspaces`, `workspace_members`, `workspace_allowed_domains`, `workspace_invites`, `invite_links`, `workspace_slug_history` | 수십 ~ 수천 |
+| 워크스페이스 | `workspaces`, `workspace_members`, `workspace_allowed_domains`, `workspace_invites`, `invite_links`, `workspace_slug_history`, `audit_logs` | 수십 ~ 수천 (감사 로그는 관리 조치 수만큼, 지우지 않는다) |
 | 대화방 | `channels`, `channel_members` | 수천 ~ 수십만 |
 | 메시지 | `messages`, `message_mentions`, `reactions`, `files` | **메시지 약 500만**(1인당 하루 10건 × 250일) |
 | 스레드·알림 | `thread_followers`, `mention_inbox`, `activities` | 수백만 |
@@ -271,6 +273,23 @@ erDiagram
 - 30일 안의 이전 slug는 다른 워크스페이스가 새로 쓰거나 바꿔 가질 수 없다(`SLUG_TAKEN`). 같은 워크스페이스가 이전 slug로 되돌아가면 그 행을 지운다. `GET /workspaces/by-slug/{slug}`가 이 표로 새 slug를 알려준다
 - 기간(30일)은 `TIMINGS.slugRedirectTtlMs`. 워크스페이스당 최근 3개만 남긴다(`SLUG_HISTORY_PER_WORKSPACE`, 오래된 것부터 삭제). slug 변경은 워크스페이스당 하루 5번(`rl:slug-change:{wid}`)
 
+#### `audit_logs`: 관리 감사 로그 (ADM-01, ADM-02, WS-05 · 09 §4.4)
+| 컬럼 | 타입 | 제약 |
+|---|---|---|
+| id | uuid | PK (UUIDv7) |
+| workspace_id | uuid | FK `workspaces` (`NO ACTION`: 감사 행이 있으면 워크스페이스를 지울 수 없다) |
+| actor_id | uuid | FK `users` (`NO ACTION`), 조치한 사람 |
+| action | text | CHECK `member.role_changed` · `member.deactivated` · `member.reactivated` · `workspace.ownership_transferred` · `workspace.slug_changed` · `workspace.settings_changed` |
+| target_user_id | uuid NULL | FK `users`. 설정 조치는 NULL |
+| details | jsonb | 기본 `{}`. 바뀐 값 before/after만 (비밀번호·토큰·본문 없음) |
+| request_id | text NULL | API 요청 ID (로그와 대조) |
+| ip | text NULL | 요청 IP (`WEAVE_TRUST_PROXY` 기준) |
+| created_at | timestamptz | |
+- 인덱스 `audit_logs_ws_created (workspace_id, created_at DESC)`.
+- 관리 조치와 **같은 트랜잭션**에서 넣는다(`modules/workspaces/audit.repo.ts` `recordAudit`). 권한 거절·값이 그대로인 요청은 남기지 않는다.
+- 추가 전용: 행 트리거 `audit_logs_append_only`(0015)가 `UPDATE`·`DELETE`를, 문장 트리거 `audit_logs_no_truncate`(0016, `weave_audit_logs_no_truncate()`)가 `TRUNCATE`(다른 테이블의 `TRUNCATE … CASCADE` 포함)를 막는다. 예외는 같은 트랜잭션에서 `weave.allow_audit_truncate = 'on'`을 켠 개발 DB 초기화(`resetData`)뿐이다. 트리거를 끄거나 예외를 켜는 것은 운영 역할 분리로 막는다(앱 역할은 `INSERT`·`SELECT`만, 09 §4.4, 08 D-DBROLE). 보관은 무기한(08 D-AUDIT).
+- `events`에 두지 않은 이유: `events`는 48시간 뒤 파티션째 지워지는 실시간 전달용이다(§3.7).
+
 ---
 
 ### 3.3 대화방
@@ -345,7 +364,7 @@ erDiagram
 | last_reply_at | timestamptz | NULL | |
 | last_reply_seq | bigint | NULL | 스레드 안 읽음 판단 (THR-05) |
 | edited_at | timestamptz | NULL | MSG-05 |
-| deleted_at / deleted_by | timestamptz / uuid | NULL | MSG-06. 30일 뒤 본문을 지운다 |
+| deleted_at / deleted_by | timestamptz / uuid | NULL | MSG-06. 30일 뒤 본문을 지운다(`content_json` NULL, `content_text` `''`, 행은 묘비로 남김, §3.9) |
 | created_at | timestamptz | NOT NULL | |
 
 제약 / 인덱스
@@ -357,6 +376,7 @@ erDiagram
 | `ix_messages_thread` | `(thread_root_id, seq) WHERE thread_root_id IS NOT NULL` | 스레드 답글 (THR-01) |
 | `ix_messages_author` | `(workspace_id, user_id, created_at DESC)` | `from:@user` 검색 |
 | `ix_messages_search` | GIN `(content_text gin_bigm_ops) WHERE deleted_at IS NULL` | 한글 부분 일치 검색 (SRCH-01) |
+| `messages_deleted_unpurged` | `(deleted_at) WHERE deleted_at IS NOT NULL AND (content_json IS NOT NULL OR content_text <> '')` (0017) | 지운 지 30일 지난 본문 정리 대상(§3.9). 본문을 지우면 인덱스에서 빠진다 |
 | `ck_thread_flag` | CHECK `NOT also_send_to_channel OR thread_root_id IS NOT NULL` | |
 | `ck_system` | CHECK `(kind = 'system') = (user_id IS NULL)` | |
 
@@ -415,6 +435,7 @@ erDiagram
 - INDEX `(created_at) WHERE message_id IS NULL`: 메시지에 붙지 않은 파일 정리
 - GIN `(name gin_bigm_ops)`: 파일명 검색 (SRCH-04)
 - 부분 INDEX `(deleted_at) WHERE deleted_at IS NOT NULL` (0010): 유예가 지난 파일 정리
+- 부분 INDEX `files_message (message_id) WHERE message_id IS NOT NULL` (0017): 메시지의 첨부 찾기(삭제·본문 정리)
 - 키: 업로드(브라우저가 PUT) `ws/{wid}/uploads/{fid}` → 완료하면 불변 `ws/{wid}/files/{fid}/original`로 복사, 썸네일 `ws/{wid}/files/{fid}/thumb_{360|720|1440}.webp`. 아바타 업로드 `users/{uid}/avatar/uploads/{fid}` → `users/{uid}/avatar/originals/{fid}`. `storage_key`는 불변 키다
 
 ---
@@ -552,6 +573,27 @@ CREATE INDEX ix_events_unpublished ON events (created_at) WHERE published_at IS 
 | created_at | timestamptz | | |
 - INDEX `(run_at)`
 - API는 도메인 쓰기와 **같은 트랜잭션**에서 넣는다(커밋되면 반드시 처리된다). Worker는 `SELECT … FOR UPDATE SKIP LOCKED LIMIT 1` → 처리 → 행 삭제 → 이벤트 기록을 한 트랜잭션에서 한다(정확히 한 번 반영).
+- 외부 처리기(`notify.push`)는 **임대** 방식이다: 짧은 트랜잭션에서 `run_at = now() + 60초`(`EXTERNAL_LEASE_SEC`), `attempts + 1`로 바꿔 커밋 → 트랜잭션 밖에서 발송 → 성공하면 Redis `job-sent:{id}`(§5)를 남기고 행 삭제. 발송 중 Worker가 죽으면 60초 뒤 다시 보인다(최소 한 번). 실패 기록은 `WHERE attempts = <임대한 값>`일 때만 한다(04 §8.5 보정).
+
+### 3.9 보관 기간 (Worker 정리, 04 §8.7)
+
+기간은 `apps/server/src/common/defaults/provisional.ts`(08 §2 D-Q3·D-RETENTION) 한 곳에 있다. 정리 코드는 `apps/server/src/jobs/retention.ts`·`cron.ts`.
+
+| 대상 | 보관 | 정리 방법 |
+|---|---|---|
+| 삭제한 메시지 본문 (`messages.deleted_at`) | 삭제 후 **30일** (D-Q3) | `content_json` NULL, `content_text` `''`, `has_files`·`has_links` false. 행·seq·스레드·답글 수는 묘비로 남긴다. 배치 500건(한 문장), 실행당 최대 20배치. 이벤트·감사 로그 없음 |
+| ↳ 그 메시지의 첨부 (`files`) | 위와 같음 | 지움 표시가 없으면 메시지 삭제 시각으로 표시 → `file-cleanup`이 스토리지(원본·썸네일·업로드 키)와 행 삭제 |
+| ↳ 남은 `notify.push` 작업 (dead 포함, 미리보기 본문) | 위와 같음 | 행 삭제 |
+| 메시지에 붙지 않은 업로드(완료 안 한 presign 포함) | 24시간 + 지움 유예 24시간 | `file-cleanup` (FILE-01) |
+| `workspace_invites`, `invite_links` | 만료 또는 폐기 후 **30일** (D-RETENTION, 문서에 정한 값이 없어 잠정) | 행 삭제. 그 뒤 그 토큰은 410 대신 404. 만료 없이 횟수만 다 쓴 링크는 남는다 |
+| `sessions` | 만료 또는 폐기 후 **7일** | 행 삭제(`push_subscriptions` CASCADE) |
+| `auth_tokens` | 만료 또는 사용 후 **7일** | 행 삭제 |
+| `activities` 90일, `workspace_slug_history` 30일, `events` 3일 파티션 | 각 절 | 기존 작업 |
+| `audit_logs` | 무기한 (D-AUDIT) | 지우지 않는다 |
+| 속도 제한·로그인 잠금·WS 티켓·`revoked:{sid}` | Redis TTL (§5) | DB에 없음 |
+
+- 임시 저장(`drafts`)은 보내지 않은 본인 입력이라 대상이 아니다. 편집 이력 테이블은 없다(편집은 덮어쓴다).
+- 검색: pg_bigm이 `content_text`를 직접 검색하므로 본문을 지우면 검색에서도 사라진다(이미 `deleted_at IS NULL` 조건으로 빠져 있다). 외부 색인 Provider가 생기면 `removeMessage`를 부른다.
 
 ---
 
@@ -678,7 +720,8 @@ DELETE FROM mention_inbox
 | `presence:conn:{uid}` | Hash `{connId → json}` | 90초 (heartbeat 때 연장) | 연결별 상태: `clientType`, `state`(active/idle/hidden), `focusWid`, `focusChannelId`, `lastActiveAt`, `seenAt`, `closedAt`. 끊긴 연결은 `closedAt`을 남기고 30초 뒤 지운다(offline 유예) |
 | `revoked:{sid}` | String | 15분 | 폐기된 세션 (04 §8.1) |
 | `ws-ticket:{ticket}` | String → `{uid, sid}` | 30초 | WebSocket 접속 티켓 (GETDEL로 1회만 사용) |
-| `acl:{wid}:{uid}` | Set | 60초 | 접근할 수 있는 채널 ID. **아직 쓰지 않음**(§4.4) — 부하 테스트에서 필요하면 넣는다 |
+| `acl:{wid}:{uid}` | Set | 60초 | 접근할 수 있는 채널 ID. **쓰지 않음**(§4.4) — 11주차 부하 테스트에서 캐시 없이 목표를 지켜 넣지 않기로 했다(04 §8.2) |
+| `job-sent:{id}` | String `1` | 1시간 | 외부 작업(`notify.push`) 완료 표시. 임대가 끝나 다시 가져간 작업이 이미 보낸 것이면 보내지 않고 행만 지운다(§3.8, 04 §8.5) |
 | `rl:{scope}:{key}` | String (카운터) | 구간 길이 | Rate limit (ADM-04). `SET NX EX` + `INCR`를 MULTI 하나로 |
 | `wm-active:{wid}:{uid}` | String `1` | 5분 | ADM-01 `workspace_members.last_active_at` 갱신 간격. `SET NX EX 300`이 성공할 때만 DB를 고친다(`WorkspaceGuard`) |
 | `rl:reauth:{uid}` | String (카운터) | 15분 | ADM-01 소유권 이전 비밀번호 재확인, 15분에 5번 |
@@ -690,13 +733,14 @@ DELETE FROM mention_inbox
 
 ## 6. 마이그레이션 / 시드
 
-- Drizzle Kit으로 마이그레이션 파일을 만들어 `packages/db/migrations`에 커밋한다. CI에서 빈 DB에 적용하고, 롤백 스크립트를 검증한다.
+- Drizzle Kit으로 마이그레이션 파일을 만들어 `packages/db/migrations`에 커밋한다. 빈 DB 적용은 `packages/db` 통합 테스트(`db.integration.test.ts`)가 검사한다. **롤백 스크립트(down)는 없다 — 전진 전용**이고, 모든 마이그레이션은 이전 코드와 함께 동작하게 만든다(확장 → 배포 → 축소). 배포를 되돌릴 때는 코드만 되돌리고, 스키마 오류는 새 마이그레이션으로 고친다(09 §6.4).
+  > 📝 **보정(2026-12-09 OPS)**: "CI에서 롤백 스크립트를 검증한다"는 구현된 적이 없어 고쳤다. 이유: Drizzle Kit은 down을 만들지 않고, 손으로 쓴 down은 데이터 손실 위험이 커서 전진 전용 규칙으로 대신한다.
 - 확장 기능은 첫 마이그레이션에서 켠다: `CREATE EXTENSION IF NOT EXISTS citext; CREATE EXTENSION IF NOT EXISTS pg_bigm;`
 - `pg_bigm` GIN 인덱스, 부분 인덱스, `events` 파티션은 Drizzle 스키마로 표현하기 어려워서 **SQL 마이그레이션 파일로 직접** 작성한다.
 - 운영 DB에 인덱스를 추가할 때는 `CREATE INDEX CONCURRENTLY`를 쓴다(별도 마이그레이션, 트랜잭션 밖에서 실행).
 - 시드(`pnpm db:seed`): 사용자 30명, 워크스페이스 2개, 대화방 24개(채널 14개(워크스페이스별 `#general` 포함, 비공개 3개) + DM 8개(나에게 보내기 포함) + 그룹 DM 2개), 메시지 약 1만 건(스레드, 리액션, 파일 메타데이터, 멘션 포함). 고정 난수라 매번 같은 데이터가 나온다. 부하 테스트용 시드(`pnpm db:seed:load`)는 메시지 100만 건이고 약 5분 걸린다.
 - **구현 결과 (2026-12-08)**: 마이그레이션은 `0000_extensions`(직접) → `0001_init`(Drizzle Kit) → `0002_search_events`(직접: pg_bigm GIN 3개, COALESCE UNIQUE 2개, `events` 파티션, `weave_ensure_event_partitions()`/`weave_drop_old_event_partitions()` 함수). 파티션을 미리 못 만든 경우에 대비해 `events_default` 파티션을 안전망으로 둔다.
-- **현재 마이그레이션 (2026-12-09, 15개)**: M1 `0000`~`0003`(세션 갱신 유예) · M2 `0004_m2_threads_reactions_activity`, `0005_m2_backfill_partial_indexes`, `0006_jobs_mail_invite`, `0007_mention_notified_jobs_dead`, `0008_backfill_mentions_notified` · M3 `0009_m3_files_push_avatar_jobs`, `0010_m3_keyword_len_check`, `0011_m3_user_level_files_jobs`(아바타 원본·`avatar.process`의 `workspace_id` NULL 허용), `0012_jobs_notify_push` · ADM `0013_adm_workspace_icon`(`workspaces.icon_version`, `files.purpose='workspace_icon'`, `jobs.kind='workspace_icon.process'`) · UX-07 `0014_ux07_users_locale`(`users.locale` NULL 허용 + CHECK `users_locale`, `NOT VALID` 뒤 `VALIDATE`, 목록 밖 값은 `en%`→`en`·`ko%`→`ko`·그 밖 NULL로 정리).
+- **현재 마이그레이션 (2026-12-09, 18개)**: M1 `0000`~`0003`(세션 갱신 유예) · M2 `0004_m2_threads_reactions_activity`, `0005_m2_backfill_partial_indexes`, `0006_jobs_mail_invite`, `0007_mention_notified_jobs_dead`, `0008_backfill_mentions_notified` · M3 `0009_m3_files_push_avatar_jobs`, `0010_m3_keyword_len_check`, `0011_m3_user_level_files_jobs`(아바타 원본·`avatar.process`의 `workspace_id` NULL 허용), `0012_jobs_notify_push` · ADM `0013_adm_workspace_icon`(`workspaces.icon_version`, `files.purpose='workspace_icon'`, `jobs.kind='workspace_icon.process'`) · UX-07 `0014_ux07_users_locale`(`users.locale` NULL 허용 + CHECK `users_locale`, `NOT VALID` 뒤 `VALIDATE`, 목록 밖 값은 `en%`→`en`·`ko%`→`ko`·그 밖 NULL로 정리) · OPS `0015_ops_audit_logs`(`audit_logs` + 추가 전용 트리거), `0016_ops_audit_truncate_guard`(TRUNCATE 차단 문장 트리거) · C7 `0017_retention_purge_indexes`(부분 인덱스 `messages_deleted_unpurged`·`files_message`, §3.9. 트랜잭션 안이라 CONCURRENTLY가 아니다 — 운영 데이터가 큰 뒤라면 따로 만든다).
 - **검색 성능 기준선** (메시지 100만 건, 로컬 Docker, 캐시가 데워진 상태, 05 §4.5 쿼리 그대로): 흔한 검색어(워크스페이스의 약 5%가 일치) 관련도순 260ms · 최신순 135ms, 드문 검색어 179ms, 결과 없음 14ms. SRCH-01 목표(p95 1초)를 만족한다. 시드 문장 종류가 적어 실제 분포와 다르므로 운영 데이터로 다시 잰다.
 - **M4 QA 측정 (2026-12-09, `tests/e2e/specs/perf/srch01.spec.ts`, 메시지 1,000,014건)**: p95 647ms(M3 649ms), 관련도순 "배포" p95 681ms(M3 815ms). 결과가 많은 검색어가 여전히 가장 느리다(04 §8.4, 00 열린 질문).
 
@@ -707,7 +751,7 @@ DELETE FROM mention_inbox
 | # | 항목 | 내용 |
 |---|---|---|
 | R1 | pg_bigm을 쓸 수 있는지 | **개발 환경은 해결**: `infra/postgres` 이미지(pg_bigm 1.2)에서 2글자 한글 검색이 GIN 인덱스를 타는 것을 확인했다(2026-12-08, CI에서도 매번 검사). 운영 DB는 04 §15 R2와 같다. 못 쓰면 `ix_messages_search`, 파일명·채널명 인덱스를 `pg_trgm`으로 바꾼다. 다만 pg_trgm은 3글자 단위라 한글 2글자 검색어 효율이 떨어지므로 Meilisearch 전환을 앞당긴다 |
-| R2 | 워크스페이스 이벤트 카운터 경합 | 워크스페이스당 쓰기가 초당 200건을 넘으면 부하 테스트로 확인하고, 대화방 단위 스트림으로 나눌지 검토한다 |
+| R2 | 워크스페이스 이벤트 카운터 경합 | 워크스페이스당 쓰기가 초당 200건을 넘으면 부하 테스트로 확인하고, 대화방 단위 스트림으로 나눌지 검토한다. 11주차 k6(워크스페이스당 초당 약 12건)에서는 조용할 때 문제없었고, **CPU 경합 때 이 행의 잠금 대기(`Lock/transactionid`)가 병목으로 보였다**. 먼저 할 개선(카운터 UPDATE와 `events` INSERT를 한 문장으로)은 09 §7.6 |
 | R3 | `channels` 행 락 | 활발한 대형 채널(초당 20건 이상)에서 대기 시간을 측정한다. 문제가 되면 seq 발급을 Redis `INCR`로 옮기는 안을 검토한다(구멍이 생겨도 되는 구조로 바꿔야 함) |
 | R4 | "안 읽음으로 표시"와 멘션 뱃지 | 되돌린 구간의 멘션 뱃지는 복원하지 않는다. 03 NOTI-01에 이 동작을 명시한다 |
-| R5 | 삭제된 메시지 본문을 30일 보관하는 것 | 사내 보안 정책(즉시 파기 요구 여부)을 확인한다 (03 §17 Q3) |
+| R5 | 삭제된 메시지 본문을 30일 보관하는 것 | 사내 보안 정책(즉시 파기 요구 여부)을 확인한다 (03 §17 Q3). 30일 뒤 본문을 지우는 Worker 작업은 구현됨(`deleted-message-purge`, §3.9, 04 §8.7). 기간을 바꾸면 `provisional.ts` 한 곳 |
