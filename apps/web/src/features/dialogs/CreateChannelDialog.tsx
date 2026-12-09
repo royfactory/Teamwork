@@ -5,7 +5,7 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../../api/client';
 import { errorText, t } from '../../i18n';
-import { useWorkspaces } from '../../stores/workspace';
+import { activeUsers, useWorkspaces } from '../../stores/workspace';
 import { qk } from '../shell/useWorkspaceData';
 import { UserPicker } from './UserPicker';
 
@@ -73,7 +73,7 @@ export function CreateChannelDialog({
         }
       >
         <UserPicker
-          users={Object.values(ws.users)}
+          users={activeUsers(ws)}
           selected={picked}
           exclude={[ws.me.userId]}
           label={t('dialog.createChannel.addSearch')}

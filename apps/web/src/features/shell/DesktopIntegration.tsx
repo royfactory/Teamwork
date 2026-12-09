@@ -19,6 +19,7 @@ import { useSession } from '../../stores/session';
 import { useWorkspaces, type WorkspaceState } from '../../stores/workspace';
 import { notificationPath, openNotificationTarget } from '../notifications/notifier';
 import { useInDnd } from '../presence/ProfileCard';
+import { resolveSlug } from './SlugRedirect';
 
 // 데스크톱 앱에서만 그린다 (WorkspaceLayout). 브리지는 platform/desktopBridge.ts를 거친다.
 // DESK-02 뱃지·알림 클릭, DESK-03 트레이 방해금지, DESK-04 업데이트 배너, DESK-05 딥링크, DESK-06 메뉴 명령
@@ -112,7 +113,19 @@ export function DesktopIntegration({
     if (path) {
       setNotice(null);
       void l.navigate(path);
-    } else setNotice(t('desktop.linkNotFound'));
+      return;
+    }
+    // WS-05 목록에 없는 slug: 바꾸기 전 slug(30일)일 수 있다 → 서버에 물어 지금 워크스페이스로 연다
+    resolveSlug(link.workspaceSlug)
+      .then((r) => {
+        const resolved = deepLinkPath({ ...link, workspaceSlug: r.slug }, [
+          { id: r.workspaceId, slug: r.slug },
+        ]);
+        if (!resolved) throw new Error('unresolved');
+        setNotice(null);
+        void latest.current.navigate(resolved);
+      })
+      .catch(() => setNotice(t('desktop.linkNotFound')));
   };
 
   // NOTI-04 OS 알림 권한을 focus 프레임에 싣는다. 시스템 설정에서 바꿀 수 있으므로 창이 다시 보일 때도 확인한다

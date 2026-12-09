@@ -1,4 +1,5 @@
 import { createMailProvider } from '@weave/providers';
+import { cleanupSlugHistory } from '../modules/workspaces/workspace.repo.js';
 import { sql } from 'drizzle-orm';
 import { createPush, createStorage } from '../common/infra/providers.js';
 import {
@@ -90,6 +91,8 @@ export async function startWorker(ctx: RoleContext) {
     every(60 * 60_000, 'file-cleanup', () => cleanupFiles(connections.db, storage)),
     // NOTI-02 90일 지난 Activity 정리 (1시간)
     every(60 * 60_000, 'activity-cleanup', () => cleanupActivities(connections.db)),
+    // WS-05 30일 지난 slug 이력 정리 (1시간)
+    every(60 * 60_000, 'slug-history-cleanup', () => cleanupSlugHistory(connections.db)),
   ];
   await connections.db.execute(sql`SELECT weave_ensure_event_partitions(2)`);
   logger.info('worker ready');

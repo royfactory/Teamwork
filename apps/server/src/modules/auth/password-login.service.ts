@@ -67,4 +67,28 @@ export class PasswordLoginService {
     await this.redis.del(key);
     return u!;
   }
+
+  /**
+   * ADM-01 위험한 작업(소유권 이전) 전에 로그인한 사람의 비밀번호를 다시 확인한다.
+   * 사용자별 15분에 5번(`rl:reauth:{uid}`)을 넘으면 429. 틀리면 403 PASSWORD_CONFIRMATION_FAILED
+   * (401이 아니다: 클라이언트가 세션 만료로 오해해 로그아웃하지 않게). 비밀번호가 없는 계정(SSO)도 실패로 본다 —
+   * Entra 연결 뒤에는 OIDC 재인증으로 바꾼다
+   */
+  async confirm(userId: string, password: string): Promise<void> {
+    const attempt = await hit(this.redis, `rl:reauth:${userId}`, LOCK_SEC);
+    if (attempt.count > MAX_FAILED_LOGINS)
+      throw new DomainError('RATE_LIMITED', undefined, undefined, {
+        'retry-after': String(attempt.ttl > 0 ? attempt.ttl : LOCK_SEC),
+      });
+    const [u] = await this.db
+      .select({ passwordHash: users.passwordHash })
+      .from(users)
+      .where(eq(users.id, userId));
+    const ok = await verify(u?.passwordHash ?? (await this.dummy()), password).catch(() => false);
+    if (!u?.passwordHash || !ok) throw new DomainError('PASSWORD_CONFIRMATION_FAILED');
+    await this.redis.del(`rl:reauth:${userId}`);
+  }
 }
+
+/** ADM-04 비밀번호 해시는 Argon2id (@node-rs/argon2 기본 알고리즘). 단위 테스트가 접두어를 확인한다 */
+export const hashPassword = (password: string) => hash(password);

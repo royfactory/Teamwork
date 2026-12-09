@@ -2,7 +2,7 @@ import type { Database, JobKind } from '@weave/db';
 import type { MailProvider, PushProvider, StorageProvider } from '@weave/providers';
 import type { Redis } from 'ioredis';
 import { notifyEmail } from './email.js';
-import { processAvatar, processFile } from './files.js';
+import { processAvatar, processFile, processWorkspaceIcon } from './files.js';
 import { mailInvite } from './mail.js';
 import { notifyMessage, notifyReaction } from './notify.js';
 import { sendPushJob } from './push.js';
@@ -23,6 +23,7 @@ export function createJobHandlers(o: {
     'mail.invite': mailInvite(o.mail, o.webOrigin),
     'file.process': processFile(o.storage),
     'avatar.process': processAvatar(o.storage),
+    'workspace_icon.process': processWorkspaceIcon(o.storage),
     'notify.push': sendPushJob(o.db, o.push),
     'notify.email': notifyEmail(o.mail, {
       webOrigin: o.webOrigin,

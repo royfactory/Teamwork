@@ -10,6 +10,7 @@ const BUCKET_SEC = TIMINGS.avatarUrlBucketMs / 1000;
 const EXPIRY_BUCKETS = 2;
 const MAX_TTL_SEC = EXPIRY_BUCKETS * BUCKET_SEC;
 let cfg: { baseUrl: string; key: Buffer } | null = null;
+let iconKey: Buffer | null = null;
 
 /** 역할 시작 시 한 번 (api, worker). JWT 키에서 용도를 나눠 키를 만든다 */
 export function configureAvatarUrls(baseUrl: string, jwtSecret: string) {
@@ -17,6 +18,7 @@ export function configureAvatarUrls(baseUrl: string, jwtSecret: string) {
     baseUrl: baseUrl.replace(/\/$/, ''),
     key: createHmac('sha256', jwtSecret).update('weave:avatar-url:v2').digest(),
   };
+  iconKey = null;
 }
 
 /** 이 시각에 발급하는 URL의 만료 (epoch 초) */
@@ -54,6 +56,48 @@ export function avatarUrls(
   const exp = avatarUrlExpiry(nowMs);
   const url = (size: number) =>
     `${cfg!.baseUrl}/avatars/${u.id}/${u.avatarVersion}/${size}.webp?exp=${exp}&sig=${avatarSig(u.id, u.avatarVersion, size, exp)}`;
+  const [s32, s72, s192] = AVATAR_SIZES.map(url) as [string, string, string];
+  return { s32, s72, s192, expiresAt: new Date(exp * 1000).toISOString() };
+}
+
+// ── WS-05 워크스페이스 아이콘: 아바타와 같은 만료 규칙, 용도를 나눈 다른 키로 서명한다 ──
+
+const iconKeyOf = () => {
+  if (!cfg) return null;
+  iconKey ??= createHmac('sha256', cfg.key).update('weave:workspace-icon-url:v1').digest();
+  return iconKey;
+};
+
+export const workspaceIconSig = (wid: string, version: number, size: number, exp: number) =>
+  createHmac('sha256', iconKeyOf()!)
+    .update(`${wid}:${version}:${size}:${exp}`)
+    .digest('base64url')
+    .slice(0, 32);
+
+export function verifyWorkspaceIconSig(
+  wid: string,
+  version: number,
+  size: number,
+  exp: number,
+  sig: string,
+  nowMs = Date.now(),
+): boolean {
+  if (!iconKeyOf() || !Number.isInteger(exp)) return false;
+  const now = nowMs / 1000;
+  if (exp <= now || exp - now > MAX_TTL_SEC + 60) return false;
+  const want = Buffer.from(workspaceIconSig(wid, version, size, exp));
+  const got = Buffer.from(sig);
+  return want.length === got.length && timingSafeEqual(want, got);
+}
+
+export function workspaceIconUrls(
+  w: { id: string; iconKey: string | null; iconVersion: number },
+  nowMs = Date.now(),
+) {
+  if (!cfg || !w.iconKey) return null;
+  const exp = avatarUrlExpiry(nowMs);
+  const url = (size: number) =>
+    `${cfg!.baseUrl}/workspace-icons/${w.id}/${w.iconVersion}/${size}.webp?exp=${exp}&sig=${workspaceIconSig(w.id, w.iconVersion, size, exp)}`;
   const [s32, s72, s192] = AVATAR_SIZES.map(url) as [string, string, string];
   return { s32, s72, s192, expiresAt: new Date(exp * 1000).toISOString() };
 }

@@ -1,7 +1,7 @@
 # 데이터베이스 설계 (ERD)
 
 > 기준 문서: [03-requirements.md](./03-requirements.md), [04-architecture.md](./04-architecture.md) §5
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검) · 상태: **초안 (v0.3)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, ADM 점검) · 상태: **초안 (v0.4)**
 > DB: PostgreSQL 17 + 확장 `pg_bigm`, `citext` · ORM: Drizzle (`packages/db`)
 
 ---
@@ -190,7 +190,8 @@ erDiagram
 | id | uuid | PK | |
 | name | text | NOT NULL, 1~50자 | |
 | slug | citext | NOT NULL, UNIQUE, CHECK `^[a-z0-9-]{3,30}$` | WS-01 |
-| icon_key | text | NULL | |
+| icon_key | text | NULL | 아이콘 webp 접두 경로 `ws/{wid}/icon/v{버전}` (WS-05) |
+| icon_version | int | NOT NULL, 기본값 0 | 아이콘을 바꿀 때마다 +1. 서명 URL 경로에 들어간다 (0013) |
 | owner_id | uuid | FK → users | 소유자는 1명 (ADM-01) |
 | settings | jsonb | NOT NULL | 아래 참고 |
 | created_at / updated_at | timestamptz | | |
@@ -222,6 +223,9 @@ erDiagram
 | last_active_at | timestamptz | NULL | 관리자 화면 표시용 (ADM-01). 5분 단위로 갱신 |
 - INDEX `(user_id) WHERE status = 'active'`: 내 워크스페이스 목록
 - 소유자와 `role='owner'`의 일관성은 애플리케이션이 보장한다. `workspaces.owner_id`가 원본이다.
+- 비활성화(ADM-02)해도 `channel_members`는 그대로 둔다(재활성화하면 이전 멤버십이 복원된다). 대신 알림·검색·멤버 목록 등은 `status = 'active'`로 거른다. 나가기(WS-06)는 DM을 뺀 채널 멤버십에 `left_at`을 넣는다
+- 다시 초대로 들어오면(`left` → `active`) `role`을 `'member'`로 되돌린다(03 §17 Q7 잠정)
+- `last_active_at`: 워크스페이스 경로 요청을 받을 때 갱신한다(Redis `wm-active:{wid}:{uid}` 5분에 한 번)
 
 #### `workspace_allowed_domains` (WS-04)
 | 컬럼 | 타입 | 제약 |
@@ -264,6 +268,8 @@ erDiagram
 | old_slug | citext | PK |
 | workspace_id | uuid | FK |
 | changed_at | timestamptz | 30일이 지나면 Worker가 삭제 |
+- 30일 안의 이전 slug는 다른 워크스페이스가 새로 쓰거나 바꿔 가질 수 없다(`SLUG_TAKEN`). 같은 워크스페이스가 이전 slug로 되돌아가면 그 행을 지운다. `GET /workspaces/by-slug/{slug}`가 이 표로 새 slug를 알려준다
+- 기간(30일)은 `TIMINGS.slugRedirectTtlMs`. 워크스페이스당 최근 3개만 남긴다(`SLUG_HISTORY_PER_WORKSPACE`, 오래된 것부터 삭제). slug 변경은 워크스페이스당 하루 5번(`rl:slug-change:{wid}`)
 
 ---
 
@@ -387,7 +393,7 @@ erDiagram
 | id | uuid | PK | |
 | workspace_id | uuid | NULL | 아바타 원본(`purpose=avatar`)만 NULL — CHECK `(workspace_id IS NULL) = (purpose = 'avatar')` (0011) |
 | uploader_id | uuid | FK → users | |
-| purpose | text | NOT NULL, CHECK (`'attachment'`,`'avatar'`), 기본값 `'attachment'` | 메시지 첨부 / 아바타 원본 (0009) |
+| purpose | text | NOT NULL, CHECK (`'attachment'`,`'avatar'`,`'workspace_icon'`), 기본값 `'attachment'` | 메시지 첨부 / 아바타 원본 (0009) / 워크스페이스 아이콘 원본 (0013, WS-05) |
 | message_id | uuid | FK → messages, NULL | 메시지에 붙기 전에는 NULL |
 | channel_id | uuid | NULL | 메시지에 붙을 때 채운다. 권한 검사, 파일 목록 |
 | name | text | NOT NULL, ≤255자 | 원래 파일명 |
@@ -537,7 +543,7 @@ CREATE INDEX ix_events_unpublished ON events (created_at) WHERE published_at IS 
 |---|---|---|---|
 | id | uuid | PK | UUIDv7 |
 | workspace_id | uuid | NULL | 사용자 단위 작업(`avatar.process`)만 NULL (0011) |
-| kind | text | CHECK (`'notify.message'`,`'notify.reaction'`,`'mail.invite'`,`'file.process'`,`'avatar.process'`,`'notify.email'`,`'notify.push'`) (0012) | |
+| kind | text | CHECK (`'notify.message'`,`'notify.reaction'`,`'mail.invite'`,`'file.process'`,`'avatar.process'`,`'notify.email'`,`'notify.push'`,`'workspace_icon.process'`) (0013) | |
 | payload | jsonb | NOT NULL | 작업 입력. `mail.invite`는 초대 토큰 원문을 담는다(처리되면 행과 함께 지워진다) |
 | run_at | timestamptz | NOT NULL, 기본값 now() | 실패하면 2^attempts초 뒤로 미룬다 |
 | attempts | int | NOT NULL, 기본값 0 | 5번 실패하면 하루 뒤로 미루고 오류 로그 |
@@ -674,6 +680,9 @@ DELETE FROM mention_inbox
 | `ws-ticket:{ticket}` | String → `{uid, sid}` | 30초 | WebSocket 접속 티켓 (GETDEL로 1회만 사용) |
 | `acl:{wid}:{uid}` | Set | 60초 | 접근할 수 있는 채널 ID. **아직 쓰지 않음**(§4.4) — 부하 테스트에서 필요하면 넣는다 |
 | `rl:{scope}:{key}` | String (카운터) | 구간 길이 | Rate limit (ADM-04). `SET NX EX` + `INCR`를 MULTI 하나로 |
+| `wm-active:{wid}:{uid}` | String `1` | 5분 | ADM-01 `workspace_members.last_active_at` 갱신 간격. `SET NX EX 300`이 성공할 때만 DB를 고친다(`WorkspaceGuard`) |
+| `rl:reauth:{uid}` | String (카운터) | 15분 | ADM-01 소유권 이전 비밀번호 재확인, 15분에 5번 |
+| `rl:slug-change:{wid}` | String (카운터) | 24시간 | WS-05 slug 변경, 워크스페이스당 하루 5번 |
 | `rl:login-email:{sha256(email)}` | String (카운터) | 15분 (5번째 실패 시점부터 다시 15분) | AUTH-02 로그인 잠금. argon2 검증 **전에** INCR로 판정, 5회 초과 시도는 검증 없이 423. 성공하면 삭제. 계정이 없는 이메일도 같은 규칙 |
 | `bull:*` | BullMQ | – | **쓰지 않음.** M3의 파일 후처리·푸시·이메일 다이제스트도 PG `jobs` 아웃박스(§3.8, 레인별 동시 실행)로 처리한다. 처리량이 부족해지면 다시 검토 |
 
@@ -687,7 +696,7 @@ DELETE FROM mention_inbox
 - 운영 DB에 인덱스를 추가할 때는 `CREATE INDEX CONCURRENTLY`를 쓴다(별도 마이그레이션, 트랜잭션 밖에서 실행).
 - 시드(`pnpm db:seed`): 사용자 30명, 워크스페이스 2개, 대화방 24개(채널 14개(워크스페이스별 `#general` 포함, 비공개 3개) + DM 8개(나에게 보내기 포함) + 그룹 DM 2개), 메시지 약 1만 건(스레드, 리액션, 파일 메타데이터, 멘션 포함). 고정 난수라 매번 같은 데이터가 나온다. 부하 테스트용 시드(`pnpm db:seed:load`)는 메시지 100만 건이고 약 5분 걸린다.
 - **구현 결과 (2026-12-08)**: 마이그레이션은 `0000_extensions`(직접) → `0001_init`(Drizzle Kit) → `0002_search_events`(직접: pg_bigm GIN 3개, COALESCE UNIQUE 2개, `events` 파티션, `weave_ensure_event_partitions()`/`weave_drop_old_event_partitions()` 함수). 파티션을 미리 못 만든 경우에 대비해 `events_default` 파티션을 안전망으로 둔다.
-- **현재 마이그레이션 (2026-12-09, 13개)**: M1 `0000`~`0003`(세션 갱신 유예) · M2 `0004_m2_threads_reactions_activity`, `0005_m2_backfill_partial_indexes`, `0006_jobs_mail_invite`, `0007_mention_notified_jobs_dead`, `0008_backfill_mentions_notified` · M3 `0009_m3_files_push_avatar_jobs`, `0010_m3_keyword_len_check`, `0011_m3_user_level_files_jobs`(아바타 원본·`avatar.process`의 `workspace_id` NULL 허용), `0012_jobs_notify_push`.
+- **현재 마이그레이션 (2026-12-09, 14개)**: M1 `0000`~`0003`(세션 갱신 유예) · M2 `0004_m2_threads_reactions_activity`, `0005_m2_backfill_partial_indexes`, `0006_jobs_mail_invite`, `0007_mention_notified_jobs_dead`, `0008_backfill_mentions_notified` · M3 `0009_m3_files_push_avatar_jobs`, `0010_m3_keyword_len_check`, `0011_m3_user_level_files_jobs`(아바타 원본·`avatar.process`의 `workspace_id` NULL 허용), `0012_jobs_notify_push` · ADM `0013_adm_workspace_icon`(`workspaces.icon_version`, `files.purpose='workspace_icon'`, `jobs.kind='workspace_icon.process'`).
 - **검색 성능 기준선** (메시지 100만 건, 로컬 Docker, 캐시가 데워진 상태, 05 §4.5 쿼리 그대로): 흔한 검색어(워크스페이스의 약 5%가 일치) 관련도순 260ms · 최신순 135ms, 드문 검색어 179ms, 결과 없음 14ms. SRCH-01 목표(p95 1초)를 만족한다. 시드 문장 종류가 적어 실제 분포와 다르므로 운영 데이터로 다시 잰다.
 - **M4 QA 측정 (2026-12-09, `tests/e2e/specs/perf/srch01.spec.ts`, 메시지 1,000,014건)**: p95 647ms(M3 649ms), 관련도순 "배포" p95 681ms(M3 815ms). 결과가 많은 검색어가 여전히 가장 느리다(04 §8.4, 00 열린 질문).
 

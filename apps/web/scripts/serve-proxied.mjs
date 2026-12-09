@@ -12,6 +12,7 @@ import { connect } from 'node:net';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createS3Relay } from './s3-proxy.mjs';
+import { securityHeaders } from './security-headers.mjs';
 
 const DIST_DIR = fileURLToPath(new URL('../dist-proxied', import.meta.url));
 // 기준 경로는 빌드 결과(index.html의 스크립트 경로)에서 읽는다 — 빌드와 실행의 값이 어긋나지 않게
@@ -49,6 +50,56 @@ const s3Relay = createS3Relay({
   region: env.WEAVE_S3_REGION ?? 'us-east-1',
   mount: S3_MOUNT,
 });
+// ADM-04 웹 문서 보안 헤더 (CSP·HSTS·nosniff 등). 정책은 @weave/shared webSecurityHeaders() 한 곳
+// HTTPS 여부는 요청마다 본다: 앞단(CloudFront 등)이 TLS를 끝내고 넘기면 https, 127.0.0.1로 바로 열면 http
+// (http로 열 때 upgrade-insecure-requests가 붙으면 하위 리소스가 https로 바뀌어 깨진다)
+const extraOrigins = (env.WEAVE_EXTRA_WEB_ORIGINS ?? '')
+  .split(',')
+  .map((o) => {
+    try {
+      return new URL(o.trim()).origin;
+    } catch {
+      return null;
+    }
+  })
+  .filter(Boolean);
+const extraHosts = extraOrigins.map((o) => new URL(o).host);
+// 개발 VM은 운영 주소 env가 없어도 된다(localhost 기본값) → 운영용 strict 검사를 끈다
+const headerEnv = { ...env, WEAVE_HEADERS_STRICT: '0' };
+/**
+ * FILE-03 PDF 미리보기 iframe: 스토리지 중계 **경로**만 허용한다(`{origin}{BASE}s3/`). 'self' 전체는 열지 않는다.
+ * 앞단 origin(WEAVE_EXTRA_WEB_ORIGINS)과 지금 요청의 origin(127.0.0.1로 바로 열 때)을 함께 넣는다
+ */
+const relayPath = (origin) => `${origin}${BASE}${S3_MOUNT.slice(1)}/`;
+const headerCache = new Map();
+function headersFor(req) {
+  const https = isHttps(req);
+  const host = String(req.headers.host ?? '');
+  const key = `${https}|${host}`;
+  let h = headerCache.get(key);
+  if (!h) {
+    const self = /^[\w.:-]+$/.test(host) ? `${https ? 'https' : 'http'}://${host}` : null;
+    const frames = [...extraOrigins, self].filter(Boolean).map(relayPath);
+    h = securityHeaders(headerEnv, { https, frameSources: frames });
+    if (headerCache.size > 50) headerCache.clear();
+    headerCache.set(key, h);
+  }
+  return h;
+}
+/**
+ * 앞단이 알려 준 프로토콜(x-forwarded-proto)을 먼저 믿는다. 없을 때만 Host가 앞단 origin과 같은지 본다
+ * (x-forwarded-host는 보지 않는다). HTTPS 여부는 HSTS·upgrade-insecure-requests에만 영향을 준다
+ */
+function isHttps(req) {
+  if (env.WEAVE_PROXIED_HTTPS === '1') return true;
+  const proto = String(req.headers['x-forwarded-proto'] ?? '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (proto) return proto === 'https';
+  return extraHosts.includes(String(req.headers.host ?? ''));
+}
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -58,6 +109,10 @@ const TYPES = {
   '.png': 'image/png',
   '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.map': 'application/json',
+  '.webmanifest': 'application/manifest+json',
 };
 
 /** 기준 경로가 붙어 왔으면 뗀다 */
@@ -97,11 +152,13 @@ function serveStatic(req, res) {
   if (!file.startsWith(DIST)) return res.writeHead(403).end();
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html'); // SPA
   res.writeHead(200, {
+    ...headersFor(req),
     'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
-    'cache-control': file.endsWith('index.html')
-      ? 'no-cache'
-      : 'public, max-age=31536000, immutable',
-    'referrer-policy': 'strict-origin-when-cross-origin',
+    // index.html과 서비스 워커(sw.js, NOTI-04)는 늘 새로 확인한다. 해시가 붙은 /assets/*만 오래 둔다
+    'cache-control':
+      file.endsWith('index.html') || file.endsWith('sw.js')
+        ? 'no-cache'
+        : 'public, max-age=31536000, immutable',
   });
   createReadStream(file).pipe(res);
 }

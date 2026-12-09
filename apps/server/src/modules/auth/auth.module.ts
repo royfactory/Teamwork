@@ -9,6 +9,6 @@ import { MeController } from '../users/me.controller.js';
 @Module({
   controllers: [AuthController, MeController],
   providers: [TokenService, SessionService, PasswordLoginService],
-  exports: [TokenService, SessionService],
+  exports: [TokenService, SessionService, PasswordLoginService],
 })
 export class AuthModule {}

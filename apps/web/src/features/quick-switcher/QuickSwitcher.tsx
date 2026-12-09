@@ -14,7 +14,7 @@ import {
   userSearch,
   type SwitchEntry,
 } from '../../lib/quickSwitch';
-import { useWorkspaces } from '../../stores/workspace';
+import { activeUsers, useWorkspaces } from '../../stores/workspace';
 
 /**
  * SRCH-03 빠른 전환기 (Ctrl/Cmd+K): 06 §5.2 QuickSwitcher(모달 md, 검색 입력, 결과, 키 힌트).
@@ -46,7 +46,7 @@ export function QuickSwitcher({
       label: conversationName(c, ws.users, me),
       channel: { ...c, joined: true },
     }));
-    for (const u of Object.values(ws.users)) {
+    for (const u of activeUsers(ws)) {
       if (u.id === me) continue;
       const dm = Object.values(ws.channels).find(
         (c) => c.type === 'dm' && (c.dmUserIds ?? []).includes(u.id),
@@ -75,10 +75,17 @@ export function QuickSwitcher({
       )
         .then((r) =>
           setServer(
-            fromServer(r.items, (i) =>
-              i.kind === 'channel'
-                ? conversationName(i.channel, ws.users, me)
-                : displayName(i.user),
+            fromServer(
+              // ADM-02 비활성화·나간 사람은 빠른 전환기에서 뺀다 (서버가 이미 빼도 이벤트 직후 경합 대비)
+              r.items.filter(
+                (i) =>
+                  i.kind !== 'user' ||
+                  !useWorkspaces.getState().byWs[wid]?.users[i.user.id]?.inactive,
+              ),
+              (i) =>
+                i.kind === 'channel'
+                  ? conversationName(i.channel, ws.users, me)
+                  : displayName(i.user),
             ),
           ),
         )

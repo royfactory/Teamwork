@@ -3,6 +3,7 @@ import { Avatar, IconButton, Menu, SidebarItem, SidebarSection } from '@weave/ui
 import {
   ArrowDownUp,
   AtSign,
+  ChevronDown,
   Compass,
   Hash,
   Lock,
@@ -24,6 +25,7 @@ import { useSidebarPrefs, type SidebarSort } from '../../stores/sidebarPrefs';
 import type { WorkspaceState } from '../../stores/workspace';
 import { appPath } from '../../lib/basePath';
 import { NotifyBanner } from '../notifications/NotifyBanner';
+import { canInvite, canManageWorkspace } from '../../lib/workspacePermissions';
 
 type Entry = { c: SidebarChannelDto; label: string };
 
@@ -49,12 +51,18 @@ export function Sidebar({
   onBrowse,
   onNewDm,
   onInvite,
+  onAdmin,
+  onLeave,
 }: {
   ws: WorkspaceState;
   onCreateChannel: () => void;
   onBrowse: () => void;
   onNewDm: () => void;
   onInvite: () => void;
+  /** ADM-01·WS-05 관리 화면 (관리자·소유자에게만 보인다) */
+  onAdmin: (tab: 'members' | 'settings') => void;
+  /** WS-06 워크스페이스 나가기 (확인 대화상자) */
+  onLeave: () => void;
 }) {
   const { pathname } = useLocation();
   const hasDraft = (cid: string) => !!ws.drafts[draftKey(cid, null)];
@@ -92,8 +100,43 @@ export function Sidebar({
       className="flex w-[260px] shrink-0 flex-col bg-sidebar text-fg-sidebar"
     >
       <header className="flex h-14 items-center justify-between gap-1 border-b border-line-sidebar px-4">
-        <h1 className="min-w-0 flex-1 truncate text-lg font-bold text-fg-on-brand">
-          {ws.workspace.name}
+        <h1 className="min-w-0 flex-1 text-lg font-bold text-fg-on-brand">
+          <Menu
+            label={t('workspaceMenu.label', { name: ws.workspace.name })}
+            align="start"
+            trigger={
+              <button
+                type="button"
+                className="flex max-w-full items-center gap-1 rounded-md px-1 py-0.5 text-left hover:bg-sidebar-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-fg-on-brand"
+              >
+                <span className="truncate">{ws.workspace.name}</span>
+                <ChevronDown size={16} aria-hidden className="shrink-0" />
+              </button>
+            }
+            items={[
+              ...(canManageWorkspace(ws.me.role)
+                ? [
+                    {
+                      key: 'settings',
+                      label: t('workspaceMenu.settings'),
+                      onSelect: () => onAdmin('settings'),
+                    },
+                    {
+                      key: 'members',
+                      label: t('workspaceMenu.members'),
+                      onSelect: () => onAdmin('members'),
+                    },
+                    'separator' as const,
+                  ]
+                : []),
+              {
+                key: 'leave',
+                label: t('workspaceMenu.leave'),
+                tone: 'danger' as const,
+                onSelect: onLeave,
+              },
+            ]}
+          />
         </h1>
         <Menu
           label={t('sidebar.sort')}
@@ -107,13 +150,15 @@ export function Sidebar({
             onSelect: () => setSort(s),
           }))}
         />
-        <IconButton
-          label={t('sidebar.invite')}
-          tone="sidebar"
-          icon={<UserPlus size={16} />}
-          onClick={onInvite}
-          aria-haspopup="dialog"
-        />
+        {canInvite(ws.me.role, ws.workspace.settings) && (
+          <IconButton
+            label={t('sidebar.invite')}
+            tone="sidebar"
+            icon={<UserPlus size={16} />}
+            onClick={onInvite}
+            aria-haspopup="dialog"
+          />
+        )}
         <IconButton
           label={t('sidebar.newDm')}
           tone="sidebar"

@@ -125,7 +125,7 @@ export const reactions = pgTable(
 export const FILE_STATUSES = ['pending', 'processing', 'ready', 'failed'] as const;
 export const FILE_PREVIEW_KINDS = ['image', 'pdf', 'video', 'none'] as const;
 /** FILE-01 메시지 첨부 / AUTH-06 아바타 원본 */
-export const FILE_PURPOSES = ['attachment', 'avatar'] as const;
+export const FILE_PURPOSES = ['attachment', 'avatar', 'workspace_icon'] as const;
 
 export const files = pgTable(
   'files',

@@ -56,6 +56,11 @@ export function whenLabel(iso: string, timeZone: string, now = new Date()): stri
     : `${dayLabel(iso, timeZone, now)} ${time}`;
 }
 
+/** 날짜만 ("2026. 12. 9."). 관리자 멤버 목록의 가입일 (ADM-01) */
+export function dateLabel(iso: string, timeZone: string): string {
+  return fmt(LOCALE, { timeZone, dateStyle: 'medium' }).format(new Date(iso));
+}
+
 /** 마우스를 올렸을 때 전체 날짜와 시간 */
 export function fullLabel(iso: string, timeZone: string): string {
   return fmt(LOCALE, { timeZone, dateStyle: 'full', timeStyle: 'short' }).format(new Date(iso));

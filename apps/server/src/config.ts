@@ -189,6 +189,29 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
           .join('\n')}`,
       );
   }
+  // ADM-04 운영은 HTTPS/WSS만: 웹·API 주소가 https가 아니거나 쿠키 Secure를 끄면 기동하지 않는다
+  if (prod) {
+    const insecure = [
+      ['WEAVE_WEB_ORIGIN', !c.WEAVE_WEB_ORIGIN.startsWith('https://')],
+      [
+        'WEAVE_PUBLIC_API_URL',
+        !!c.WEAVE_PUBLIC_API_URL && !c.WEAVE_PUBLIC_API_URL.startsWith('https://'),
+      ],
+      ['WEAVE_COOKIE_SECURE', c.WEAVE_COOKIE_SECURE === false],
+      // 개발 VM 프록시용 추가 origin은 운영에서 쓰지 않는다 (CSRF·WS Origin 허용 목록이 넓어진다)
+      ['WEAVE_EXTRA_WEB_ORIGINS', c.WEAVE_EXTRA_WEB_ORIGINS.length > 0],
+    ].filter(([, bad]) => bad);
+    if (insecure.length > 0)
+      throw new Error(
+        `환경변수가 올바르지 않습니다 (.env.example 참고):\n${insecure
+          .map(([k]) =>
+            k === 'WEAVE_EXTRA_WEB_ORIGINS'
+              ? `  - ${String(k)}: 운영에서는 쓸 수 없습니다 (개발 프록시 전용)`
+              : `  - ${String(k)}: 운영에서는 HTTPS(Secure 쿠키)만 쓸 수 있습니다`,
+          )
+          .join('\n')}`,
+      );
+  }
   if (prod && c.WEAVE_MAIL_DRIVER === 'memory')
     throw new Error(
       '환경변수가 올바르지 않습니다 (.env.example 참고):\n  - WEAVE_MAIL_DRIVER: 운영에서 memory는 쓸 수 없습니다',

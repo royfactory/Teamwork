@@ -56,6 +56,12 @@ export const WRITE_LIMITS = {
   'push-subscribe': [20, 3600],
   /** NOTI-06 수신 거부 (토큰 추측 방지, IP 기준) */
   unsubscribe: [30, 60],
+  /** WS-05 워크스페이스 설정 변경 */
+  'workspace-settings': [30, 60],
+  /** WS-05 slug → 워크스페이스 (slug 추측 방지) */
+  'slug-resolve': [60, 60],
+  /** ADM-01/02 역할 변경·비활성화·소유권 이전 */
+  'member-admin': [60, 60],
   /** PRES-01, PRES-03 상태·자리비움 */
   'presence-update': [30, 60],
 } as const satisfies Record<string, readonly [number, number]>;

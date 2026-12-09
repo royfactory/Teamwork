@@ -147,6 +147,16 @@ export class SessionService {
     return active.length;
   }
 
+  /** ADM-02 비활성화: 그 사용자의 살아 있는 세션을 모두 폐기한다 (각 연결은 session.revoked로 4001) */
+  async revokeAll(userId: string, reason: RevokeReason): Promise<number> {
+    const active = await this.db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+    for (const s of active) await this.revoke(s.id, userId, reason);
+    return active.length;
+  }
+
   async isRevoked(sessionId: string): Promise<boolean> {
     return (await this.redis.exists(`revoked:${sessionId}`)) === 1;
   }

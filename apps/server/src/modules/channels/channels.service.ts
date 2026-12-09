@@ -467,9 +467,18 @@ export class ChannelsService {
 
   async members(actor: Actor, cid: string): Promise<ChannelMemberDto[]> {
     await requireReadable(this.db, actor.workspaceId, cid, actor.userId);
+    // ADM-02 비활성화된 멤버는 채널 멤버십이 남아 있어도(재활성화 때 복원) 목록·멘션 자동완성에서 뺀다
     const rows = await this.db
       .select({ userId: channelMembers.userId, joinedAt: channelMembers.joinedAt })
       .from(channelMembers)
+      .innerJoin(
+        workspaceMembers,
+        and(
+          eq(workspaceMembers.workspaceId, channelMembers.workspaceId),
+          eq(workspaceMembers.userId, channelMembers.userId),
+          eq(workspaceMembers.status, 'active'),
+        ),
+      )
       .where(
         and(
           eq(channelMembers.workspaceId, actor.workspaceId),

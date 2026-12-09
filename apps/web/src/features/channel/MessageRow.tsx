@@ -1,4 +1,5 @@
-import { docMentions, type Doc, type MessageDto, type UserDto } from '@weave/shared';
+import { docMentions, type Doc, type MessageDto } from '@weave/shared';
+import type { WsUser } from '../../stores/workspace';
 import { MessageContent } from '@weave/editor';
 import {
   Button,
@@ -31,7 +32,7 @@ import { useWorkspaces } from '../../stores/workspace';
 import { lazy, memo, Suspense, useState } from 'react';
 import { t, type MessageKey } from '../../i18n';
 import { fullLabel, timeLabel } from '../../lib/format';
-import { displayName } from '../../lib/names';
+import { displayName, plainName } from '../../lib/names';
 import type { PendingMessage } from '../../stores/workspace';
 
 /** 렌더러 안 문구 (코드블록 영역 이름, 복사 버튼) */
@@ -85,10 +86,10 @@ const Composer = lazy(() => import('./EditComposer'));
 /** "김지은님", "김지은, 박서준님", 4명 이상이면 "김지은님 외 3명" (CH-04) */
 export function peopleText(
   ids: string[],
-  users: Record<string, UserDto>,
+  users: Record<string, WsUser>,
   key: 'member_joined' | 'member_left',
 ): string {
-  const list = ids.map((id) => displayName(users[id]));
+  const list = ids.map((id) => plainName(users[id]));
   if (list.length > 3 && key === 'member_joined')
     return t('system.joinedMany', { name: list[0]!, count: list.length - 1 });
   const names =
@@ -98,9 +99,9 @@ export function peopleText(
   return t(`system.${key}`, { names });
 }
 
-export function systemText(m: MessageDto, users: Record<string, UserDto>): string {
+export function systemText(m: MessageDto, users: Record<string, WsUser>): string {
   const d = (m.systemData ?? {}) as { userIds?: string[]; userId?: string; new?: string | null };
-  const actor = displayName(d.userId ? users[d.userId] : undefined);
+  const actor = plainName(d.userId ? users[d.userId] : undefined);
   switch (m.systemType) {
     case 'member_joined':
     case 'member_left':
@@ -130,7 +131,7 @@ export function JoinedRow({
 }: {
   messages: MessageDto[];
   userIds: string[];
-  users: Record<string, UserDto>;
+  users: Record<string, WsUser>;
   timeZone: string;
 }) {
   const first = messages[0]!;
@@ -150,7 +151,7 @@ export function JoinedRow({
 interface Props {
   message: MessageDto;
   grouped: boolean;
-  users: Record<string, UserDto>;
+  users: Record<string, WsUser>;
   me: string;
   timeZone: string;
   canDelete: boolean;
@@ -393,7 +394,7 @@ export function PendingRow({
 }: {
   p: PendingMessage;
   grouped: boolean;
-  users: Record<string, UserDto>;
+  users: Record<string, WsUser>;
   timeZone: string;
   onRetry: () => void;
   onDiscard: () => void;

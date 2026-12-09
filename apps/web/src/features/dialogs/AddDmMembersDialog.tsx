@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../../api/client';
 import { errorText, t } from '../../i18n';
-import { useWorkspaces, type WorkspaceState } from '../../stores/workspace';
+import { activeUsers, useWorkspaces, type WorkspaceState } from '../../stores/workspace';
 import { UserPicker } from './UserPicker';
 
 /**
@@ -78,7 +78,7 @@ export function AddDmMembersDialog({
         {t('dialog.addDm.notice')}
       </p>
       <UserPicker
-        users={Object.values(ws.users)}
+        users={activeUsers(ws)}
         selected={selected}
         exclude={[me, ...current]}
         label={t('dialog.addDm.search')}

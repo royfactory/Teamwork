@@ -1,7 +1,7 @@
 # 시스템 아키텍처 및 API 설계 (MVP)
 
 > 기준 문서: [02-mvp-scope.md](./02-mvp-scope.md), [03-requirements.md](./03-requirements.md)
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, M4 데스크톱 보안 검토·QA 점검) · 상태: **초안 (v0.4)**
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M3 점검, M4 데스크톱 보안 검토·QA 점검, ADM 점검) · 상태: **초안 (v0.5)**
 > 상세 테이블 정의는 `05-erd.md`에서 다룬다. 이 문서에는 아키텍처를 이해하는 데 필요한 정도만 적는다.
 
 ---
@@ -214,10 +214,12 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 | 권한 없음 | 리소스가 있는지 숨겨야 하는 경우 `404` (ADM-03) |
 | Rate limit | `429` + `Retry-After` 헤더. 사용자별: 메시지 전송·편집 초당 5건, 채널 생성 분당 20, DM 열기·멤버 추가 분당 30, 워크스페이스 생성 시간당 5, `PATCH /me` 분당 20, WS 티켓 분당 30, `GET /sync` 분당 120. IP별: 로그인 분당 30. 클라이언트 IP는 `WEAVE_TRUST_PROXY`로 지정한 프록시의 `X-Forwarded-For`만 믿는다(기본: 믿지 않음) |
 | 이벤트 커서 | 변경 API의 응답 헤더 `X-Event-Seq`. 클라이언트가 자기 변경을 중복 적용하지 않게 한다 |
+| 보안 헤더 (ADM-04) | API: helmet(CSP `default-src 'none'`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, 운영 HSTS) + JSON 응답 `Cache-Control: no-store`. 웹 문서: `packages/shared/src/security/headers.ts`의 `webSecurityHeaders()`(CSP, HSTS, nosniff, Referrer-Policy, Permissions-Policy, COOP) 한 곳에서 만들고 serve-proxied·`vite preview`·운영 호스팅이 같은 값을 쓴다(`apps/web/scripts/security-headers.mjs`: 환경 → 옵션, `--nginx`/`--json` 출력, 운영 https 모드는 API·게이트웨이·스토리지 주소가 없으면 실패. 예시 `apps/web/deploy/nginx-security-headers.conf.example`). `frame-src`는 FILE-03 PDF 미리보기 iframe을 위해 스토리지 origin만(개발 VM은 같은 origin의 중계 경로 `{기준 경로}s3/`만) 연다 — `'self'`는 열지 않는다. 📝 보정(2026-12-09 보안 검토): 처음 정책은 `frame-src 'none'`이라 PDF 미리보기를 막았다. 지금은 웹 스크립트(`withFrameSources`)가 이 지시어를 바꾸며, 공유 정책(`frameSources` 옵션)으로 옮기고 낡은 주석("PDF는 새 창으로")을 고치는 일이 남았다(공용 파일 수정 권한 확인 대기, 00 §3.4 C4, 08 D-SHARED). vite dev(5173)는 Fast Refresh 인라인 스크립트 때문에 CSP를 붙이지 않는다 |
+| 전송 (ADM-04) | 운영은 HTTPS/WSS만. `NODE_ENV=production`이면 `WEAVE_WEB_ORIGIN`·`WEAVE_PUBLIC_API_URL`이 https가 아니거나 `WEAVE_COOKIE_SECURE=false`면 기동하지 않는다. TLS는 앞단(로드밸런서)에서 끝낸다 |
 
 ### 6.2 엔드포인트 목록
 
-> 구현 현황(2026-12-09 점검): 아래 표에서 **아직 코드에 없는 경로**는 AUTH-01·03·04(`/auth/signup`·`verify-email`·`password/*`·`sso/*`, Entra 연결 때), ADM 단계의 `GET·PATCH /workspaces/{wid}`·`/members`·`/leave`·`/transfer-ownership`·`/workspaces/discover`다. 나머지는 컨트롤러와 일치한다(`GET /sync`는 2026-12-09 구현).
+> 구현 현황(2026-12-09 점검): 아래 표에서 **아직 코드에 없는 경로**는 AUTH-01·03·04(`/auth/signup`·`verify-email`·`password/*`·`sso/*`, Entra 연결 때)와 `/workspaces/discover`(WS-04)다. 나머지는 컨트롤러와 일치한다(`GET /sync`는 2026-12-09, ADM 단계의 워크스페이스 설정·멤버 관리 경로는 2026-12-09 ADM 구현).
 
 **인증 / 계정 (AUTH)**
 | Method | Path | 설명 | ID |
@@ -247,12 +249,15 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 | Method | Path | 설명 | ID |
 |---|---|---|---|
 | GET · POST | `/workspaces` | 내 워크스페이스 목록(안 읽음 요약 `hasUnread`, `mentionCount` 포함) / 생성. 둘 다 사이드바에 보이는 대화방(활성 멤버십·숨기지 않음·보관 안 됨)만 센다. `hasUnread`는 음소거 대화방을 빼고, `mentionCount`는 음소거 대화방도 센다(멘션은 음소거를 뚫는다) | WS-01, 02 |
-| GET · PATCH | `/workspaces/{wid}` | 조회 / 설정 변경 | WS-05 |
+| GET · PATCH | `/workspaces/{wid}` | 조회 `WorkspaceDetailDto`(활성 멤버 누구나) / 설정 변경 `UpdateWorkspaceBody { name?, slug?, whoCanInvite?, whoCanCreateChannels?, maxFileSizeMb?(1~`LIMITS.fileMaxSizeMbMax`), defaultChannelIds?(공개·보관 안 된 채널, ≤20) }` → `WorkspaceDetailDto` + `workspace.updated`. 설정은 관리자, `slug`가 들어 있으면 소유자만(아니면 403). 바꾼 slug의 이전 값은 30일 동안 `workspace_slug_history`에 남아 다른 워크스페이스가 쓸 수 없다(409 `SLUG_TAKEN`). 이전 slug는 워크스페이스당 최근 3개만 남기고, slug 변경은 워크스페이스당 하루 5번(429). `whoCanInvite`를 `admins`로 바꾸면 일반 멤버가 만든 초대 링크를 폐기하고 이메일 초대는 둔다(03 §17 Q6 잠정). "관리자만"인 동안 관리자를 일반 멤버로 내리면 그 사람이 만든 링크도 폐기한다 | WS-05 |
+| GET | `/workspaces/by-slug/{slug}` | slug → `ResolveSlugResponse { workspaceId, slug(현재), redirected }`. 이전 slug면 30일 동안 `redirected: true`로 새 slug를 알려준다(웹·딥링크가 새 URL로 바꾼다). 활성 멤버가 아니면 404. 웹 주소 `/s/{slug}/나머지`가 이 경로로 찾아 `/w/{wid}/나머지`(쿼리 유지)로 보내고, 데스크톱 딥링크도 목록에 없는 slug면 이 경로로 찾는다 | WS-05 |
+| POST · DELETE | `/workspaces/{wid}/icon` · `/icon/complete` | 아이콘 업로드 준비 `{ size ≤5MB, mime: JPG/PNG/GIF/WebP }` → `{ uploadId, upload }` / 완료 `{ uploadId }` → `WorkspaceDetailDto`. Worker(`workspace_icon.process`)가 정사각형 32/72/192px을 만든 뒤 `workspace.updated` / 지우기 → `WorkspaceDetailDto` + `workspace.updated`. 관리자 | WS-05 |
+| GET | `/workspace-icons/{wid}/{version}/{32\|72\|192}.webp?exp=&sig=` | 아이콘 이미지 (로그인 불필요, 아바타와 같은 HMAC 서명 방식·만료, IP당 분당 600번). `WorkspaceDto.iconUrls`가 이 URL이다 | WS-05 |
 | GET | `/workspaces/{wid}/bootstrap` | 첫 화면 데이터(§6.3) | WS-02 |
-| GET | `/workspaces/{wid}/members` | 멤버 목록·검색 | ADM-01 |
-| PATCH | `/workspaces/{wid}/members/{uid}` | 역할 변경, 비활성화, 재활성화 | ADM-01, 02 |
-| POST | `/workspaces/{wid}/leave` | 나가기 | WS-06 |
-| POST | `/workspaces/{wid}/transfer-ownership` | 소유권 이전 | ADM-01 |
+| GET | `/workspaces/{wid}/members?q=&role=&status=&cursor=&limit=` | 관리자 화면 멤버 목록 → `ListMembersResponse { members: AdminMemberDto[], nextCursor }`. `AdminMemberDto { user, role, status, joinedAt, lastActiveAt, deactivatedAt }`. `q`는 이름·표시 이름·이메일, `status`는 `active\|deactivated\|left`(기본 active+deactivated), 이름순 커서. 관리자만(아니면 403) | ADM-01 |
+| PATCH | `/workspaces/{wid}/members/{uid}` | `UpdateMemberBody { role: 'admin'\|'member' }` 또는 `{ status: 'active'\|'deactivated' }`(둘 중 하나) → `AdminMemberDto`. 역할은 소유자만, 비활성화·재활성화는 관리자(일반 멤버만)·소유자. 소유자는 비활성화·역할 변경 대상이 될 수 없고, 자기 자신도 안 된다(403). 비활성화 → `member.deactivated`(세션은 그대로, 그 워크스페이스만 막는다. 08 D-ADM02) / 재활성화 → `member.reactivated`(채널 멤버십은 그대로 남아 있어 복원된다) / 역할 → `member.role_changed` | ADM-01, 02 |
+| POST | `/workspaces/{wid}/leave` | 나가기 → 204 + 채널마다 `channel.member_left` + `member.left`. 소유자는 409 `OWNER_MUST_TRANSFER`. 메시지·파일은 남는다. 다시 초대로 들어오면 일반 멤버로 시작한다(03 §17 Q7 잠정) | WS-06 |
+| POST | `/workspaces/{wid}/transfer-ownership` | `{ userId, password }` → `WorkspaceDetailDto`(내 역할은 admin). 소유자만, 비밀번호가 틀리면 403 `PASSWORD_CONFIRMATION_FAILED`(사용자별 15분에 5번). 대상은 활성 멤버. 이전 소유자는 관리자가 된다. `member.role_changed` ×2 + `workspace.updated` | ADM-01 |
 | POST | `/workspaces/{wid}/invites` | 이메일 초대 `CreateEmailInvitesBody { emails[] ≤50 }` → `{ invites, skipped }`. MailProvider로 발송(개발: Mailpit), 7일 유효. 권한은 `settings.whoCanInvite`. 허용 도메인(`WEAVE_INVITE_EMAIL_DOMAINS` ∩ 워크스페이스 허용 도메인) 밖 주소가 있으면 400 `INVITE_EMAIL_DOMAIN_NOT_ALLOWED`(`details.emails`). 같은 주소는 10분에 한 번만 다시 보내고(그 안에는 기존 초대를 돌려줌), 워크스페이스당 시간당 수신자 200명 | WS-03 |
 | GET · POST | `/workspaces/{wid}/invite-links` | 초대 링크 목록(쓸 수 있는 것만) / 생성(201) `{ expiresIn: '1d'\|'7d'\|'30d'\|'never', maxUses: n\|null }` → `InviteLinkDto` | WS-03 |
 | DELETE | `/workspaces/{wid}/invite-links/{id}` | 초대 링크 폐기 → 204 | WS-03 |
@@ -324,7 +329,7 @@ UPDATE channels SET last_seq = last_seq + 1, last_message_at = now()
 ```jsonc
 GET /api/v1/workspaces/{wid}/bootstrap
 {
-  "workspace": { "id": "...", "name": "...", "slug": "...", "iconUrl": "...", "settings": {...} },
+  "workspace": { "id": "...", "name": "...", "slug": "...", "iconUrl": "...", "iconUrls": {...}, "role": "admin", "ownerId": "...", "settings": {...} },  // ADM: WorkspaceDetailDto
   "me": { "userId": "...", "role": "admin", "manualAway": false },   // preferences·dnd는 M3
   "channels": [
     { "id": "...", "type": "public", "name": "general", "lastSeq": 1042,
@@ -332,6 +337,7 @@ GET /api/v1/workspaces/{wid}/bootstrap
       "dmUserIds": null }
   ],
   "users": [ /* 사이드바·DM에 필요한 최소 프로필 + 상태 메시지(statusEmoji/Text/ExpiresAt) */ ],
+  "inactiveUsers": [ { "user": { "id", "name", "displayName", "avatarUrl", "avatarUrls" }, "status": "deactivated" } ],  // ADM: 비활성화·나간 멤버. 이름 표시 전용(비활성화된 사람만 "(비활성화됨)", 나간 사람은 표식 없음) 최소 필드(InactiveUserDto, 이메일·직함·상태 없음). 멘션 자동완성·DM 대상에는 넣지 않는다
   "threads": { "unreadCount": 3 },
   "activity": { "unreadCount": 2 },
   "drafts": [ { "channelId": "...", "threadRootId": null, "contentJson": {...}, "updatedAt": "..." } ],  // ✏️ 표시는 이 목록으로
@@ -408,10 +414,13 @@ Client                      API                         Gateway                 
 | `draft.updated` | 본인 | `channelId, threadRootId, draft \| null` | MSG-10 |
 | `user.updated` | 워크스페이스 전체 | `user` (프로필, 상태 메시지 `statusEmoji/Text/ExpiresAt`. 만료로 지워질 때도. M3: `avatarUrls`, 방해금지 `dndUntil`의 시작·끝) | AUTH-06, PRES-03, NOTI-05 |
 | `member.joined` | 워크스페이스 전체 | `user` (초대 수락으로 새 멤버) | WS-03 |
-| `member.deactivated` | 워크스페이스 전체 | `userId` (ADM 단계에서 추가, 아직 `EVENT_PAYLOADS`에 없음) | ADM-02 |
-| `workspace.updated` | 워크스페이스 전체 | 설정 (ADM 단계에서 추가, 아직 없음) | WS-05 |
+| `member.deactivated` | 워크스페이스 전체 (대상 본인 포함) | `userId`. Gateway는 대상 사용자의 연결에 이 이벤트까지 보낸 뒤 그 워크스페이스 구독을 뺀다(연결은 유지, 이 이벤트가 본인에게는 "워크스페이스에서 빠짐" 신호). 웹은 사용자를 "(비활성화됨)"으로 표시하고 멘션 자동완성·DM 대상에서 뺀다(시스템 메시지 문장에는 표식 없이 이름만). `member.left`로 나간 사람은 대상에서만 빼고 표식은 붙이지 않는다(WS-06) | ADM-02 |
+| `member.reactivated` | 워크스페이스 전체 | `user, role` | ADM-02 |
+| `member.role_changed` | 워크스페이스 전체 | `userId, role` (역할 변경, 소유권 이전) | ADM-01 |
+| `member.left` | 워크스페이스 전체 (나간 본인 포함) | `userId`. Gateway는 나간 사람의 연결에서 그 워크스페이스 구독을 뺀다 | WS-06 |
+| `workspace.updated` | 워크스페이스 전체 | `workspace: WorkspaceInfoDto` (이름, slug, 아이콘, `ownerId`, `settings`) | WS-05, ADM-01 |
 | ~~`notification`~~ | – | **기록 이벤트가 아니다.** ephemeral `notification`(§7.2)으로 한 연결에만 보낸다 | NOTI-04 |
-| `session.revoked` | 해당 세션 | 이 이벤트를 받으면 연결 종료 | AUTH-05, ADM-02 |
+| `session.revoked` | 해당 세션 | 이 이벤트를 받으면 연결 종료 (ADM-02는 `deactivationRevokesSessions`를 켤 때만) | AUTH-05, ADM-02 |
 
 > 📝 **보정 (M3 계약)**: 파일 처리 결과는 새 `file.updated` 대신 `message.updated`로 알린다. 첨부는 메시지의 일부이고 대화방 멤버 전원이 같은 화면(메시지 카드)을 고쳐야 하므로 같은 이벤트·같은 audience가 맞다. 아직 메시지에 붙지 않은 파일은 올린 사람만 관심이 있으므로 `complete` 응답과 `GET /files/{fid}`로 충분하다.
 > 알림(`notification`)은 기록하지 않는 ephemeral로 바꿨다. 기록 이벤트는 그 사용자의 모든 연결에 가고 재연결하면 다시 오는데, 알림은 한 곳에만 한 번 띄워야 하고 오래된 알림을 다시 띄우면 안 된다(NOTI-04, NOTI-05).
@@ -445,12 +454,14 @@ API 트랜잭션
 1. 클라이언트는 워크스페이스별로 마지막으로 적용한 `seq`를 기억한다.
 2. 다시 연결하면 `subscribe { cursors }`를 보낸다. Gateway는 커서 이후 이벤트를 DB에서 500건씩 나눠 읽어, 권한으로 걸러서 보낸 뒤 `ready`를 보낸다. 권한은 **현재** 멤버십으로 거르되, 나 자신이 대상인 `channel.member_joined`/`member_left`는 현재 멤버십과 무관하게 보낸다(끊긴 동안 나간 채널을 사이드바에서 지울 수 있도록).
    - 한 연결의 subscribe는 차례대로(직렬) 처리하고, 10초에 5번을 넘으면 `error { code: 'RATE_LIMITED' }`를 보내고 그 프레임은 무시한다. 새 워크스페이스에 들어가 bootstrap을 받을 때 다시 구독하는 것은 정상 동작이다.
-3. 연결이 살아 있는 동안 생긴 구멍은 Gateway가 메운다(§7.4). 클라이언트는 받은 이벤트 가운데 가장 큰 `seq`를 커서로 저장하기만 한다. `GET /sync?cursors=`는 WebSocket 연결을 쓸 수 없을 때(프록시 문제 등) 쓰는 폴백이다. 범위·권한 필터·resync 판정은 Gateway 재전송과 **같은 코드**(`realtime/replay`)를 쓴다. 다만 요청 사이에 상태를 들고 있지 않아 페이지(500건)마다 현재 멤버십에서 다시 거른다 — Gateway보다 더 보낼 수 있는 경우는 지금 멤버인 대화방의 이벤트뿐이다(03 §17 Q8과 같은 성격 — M4 QA에서 멤버가 아니던 기간의 메시지 이벤트도 보내는 것을 실제로 확인했다. 결정은 ADM에서). 응답 하나는 워크스페이스마다 500건, 전체 이벤트 JSON 합계 1MB(`LIMITS.syncResponseMaxBytes`)를 넘기기 전에 멈추고 `hasMore`로 알린다(이벤트 하나가 1MB를 넘어도 응답마다 최소 한 건은 보내 진행을 보장). 클라이언트는 `hasMore`면 받은 `cursor`로 곧바로 다시 부른다.
+3. 연결이 살아 있는 동안 생긴 구멍은 Gateway가 메운다(§7.4). 클라이언트는 받은 이벤트 가운데 가장 큰 `seq`를 커서로 저장하기만 한다. `GET /sync?cursors=`는 WebSocket 연결을 쓸 수 없을 때(프록시 문제 등) 쓰는 폴백이다. 범위·권한 필터·resync 판정은 Gateway 재전송과 **같은 코드**(`realtime/replay`)를 쓴다. 다만 요청 사이에 상태를 들고 있지 않아 페이지(500건)마다 현재 멤버십에서 다시 거른다 — Gateway보다 더 보낼 수 있는 경우는 지금 멤버인 대화방의 이벤트뿐이다(03 §17 Q8과 같은 성격 — M4 QA에서 멤버가 아니던 기간의 메시지 이벤트도 보내는 것을 실제로 확인했다. ADM에서 **하한을 두지 않는 것**을 잠정 기본값으로 정했다: `PROVISIONAL.replayJoinLowerBound=false`, 08 D-Q8). 응답 하나는 워크스페이스마다 500건, 전체 이벤트 JSON 합계 1MB(`LIMITS.syncResponseMaxBytes`)를 넘기기 전에 멈추고 `hasMore`로 알린다(이벤트 하나가 1MB를 넘어도 응답마다 최소 한 건은 보내 진행을 보장). 클라이언트는 `hasMore`면 받은 `cursor`로 곧바로 다시 부른다.
    - 클라이언트 폴백 규칙(2026-12-09 구현 중 결정, `apps/web/src/realtime/socket.ts`): WebSocket 연결이 **연속 3번** 실패하면 시작해 **15초**마다 부른다. 한 차례에 `hasMore`를 따라 **최대 10페이지**(서버 한도 분당 120번보다 훨씬 적다), 이벤트는 WS `event` 프레임과 같은 처리기(seq ≤ 커서는 버림), 응답 `cursor`로 커서를 옮기고, `resyncRequired`면 bootstrap을 다시 불러온다. WebSocket이 다시 열리면(`ready`) 멈춘다 (03 §13 RT-03).
    - 연속 실패 수는 `onopen`이 아니라 **`ready`를 받았을 때만** 0으로 돌린다. 열리자마자(ready 전) 끊기는 연결도 실패로 세어 백오프가 늘고 폴백이 시작된다.
    - 📝 보정(2026-12-09): M4 QA에서 `onopen`에 실패 수를 지우면 "열리자마자 끊김"이 반복될 때 폴백이 영영 시작되지 않는 버그를 찾아 `ready` 기준으로 바꿨다(`tests/e2e/specs/m4-sync.spec.ts`).
 4. 커서가 보관 기간(48시간) 밖이거나 따라잡을 이벤트가 1만 건을 넘으면 `resync_required`를 보낸다. 클라이언트는 bootstrap을 다시 불러오고 TanStack Query 캐시를 무효화한다.
 5. 메시지 목록 캐시는 `channel_seq` 기준으로 병합한다. 같은 `id`는 덮어쓰고, 비어 있는 구간은 화면에 다시 보일 때 불러온다.
+6. 끊긴 사이 빠진 워크스페이스(ADM-02 비활성화·WS-06 나가기): Gateway는 지금 멤버인 워크스페이스만 구독하므로 그 `member.deactivated`/`member.left`를 다시 보내지 않는다. 웹은 `ready.cursors`에 없는 **불러온** 워크스페이스마다 bootstrap을 다시 받아 확인하고, 404·403이면 빠진 것으로 처리한다(레일에서 빼고, 보고 있었으면 다른 워크스페이스로 옮기고 안내, 그 wid의 쿼리·전송 대기열·파일 URL 캐시를 버림). 새로고침 뒤 bootstrap이 404·403이어도 일반 오류 화면 대신 같은 처리를 한다.
+   - 📝 보정(2026-12-09, 웹 보안 검토): 계약 변경 없이 클라이언트에서 메운다(`socket.ts` `onMissingWorkspaces`, `features/shell/useWorkspaceExit.ts`).
 
 ### 7.6 낙관적 전송 흐름 (MSG-01, RT-05)
 ```
@@ -487,7 +498,12 @@ API 트랜잭션
  ├─ sessions.revoked_at 기록 → Redis SET revoked:{sid} (TTL 15분, Access 토큰 수명과 같음)
  └─ PUBLISH user:{uid} session.revoked → Gateway가 해당 연결 종료
 ```
-- 비활성화(ADM-02)는 **워크스페이스 단위**로 막는다. 해당 워크스페이스 접근만 막고 계정 자체는 그대로 둔다. 권한 가드가 멤버십 상태를 확인하고, Gateway는 그 워크스페이스 구독을 끊는다.
+- 비활성화(ADM-02)는 **워크스페이스 단위**로 막는다. 해당 워크스페이스 접근만 막고 계정 자체는 그대로 둔다. 권한 가드가 멤버십 상태를 확인하고, Gateway는 `member.deactivated`를 받으면 그 사용자의 연결에 이 이벤트(`userId` = 본인)를 보낸 뒤 그 워크스페이스 구독을 뺀다. **연결은 닫지 않는다**(그 워크스페이스만 구독하던 연결도 마찬가지) — 본인 대상 `member.deactivated`가 클라이언트에게 "그 워크스페이스에서 빠짐" 신호다. 잠정 기본값(08 D-ADM02)으로 **세션은 폐기하지 않는다**: 멀티 워크스페이스(MVP)라 다른 워크스페이스는 계속 쓸 수 있어야 하기 때문이다. 그 워크스페이스의 REST는 `WorkspaceGuard`가 404, 재전송·`/sync`·알림은 `status='active'` 조건이 막는다. 기본값은 `apps/server/src/common/defaults/provisional.ts`(`deactivationRevokesSessions`, 켜면 모든 세션 폐기 → 4001) 한 곳에 있다. 단, 비활성화로 **활성 워크스페이스가 하나도 남지 않으면** 그 사용자의 세션을 모두 폐기한다(`revokeSessionsWhenNoActiveWorkspace`, 보안 검토). **계정 수준 차단(퇴사)은 Entra(IdP) 비활성화로 한다.** 비활성화·나가기 이벤트를 받으면 Gateway는 양쪽(빠진 사람이 보던 동료, 동료가 보던 빠진 사람)의 `presence.watch` 목록을 현재 멤버십으로 다시 거른다.
+> 📝 **보정 (2026-12-09 ADM)**: 처음 잠정안은 세션까지 폐기했으나, 다른 워크스페이스에서도 로그아웃되어 ADM-02("그 워크스페이스" 차단)와 맞지 않아 바꿨다.
+- 채널 멤버십(`channel_members`)은 비활성화해도 지우지 않는다. 그래서 재활성화하면 이전 채널 멤버십이 그대로 돌아온다. 그동안 알림·이메일·푸시·멘션·DM 열기·채널 멤버 목록·검색(사람)·프레즌스·`/sync`·재전송은 모두 `workspace_members.status = 'active'`로 거른다.
+- 나가기(WS-06)는 DM을 뺀 채널 멤버십을 `left_at`으로 끝낸다(다시 들어오면 `#general`·기본 채널만 자동 참여).
+- CSRF(ADM-04): Refresh 쿠키는 `HttpOnly`, `Secure`(운영 필수), `SameSite=Lax`, `Path=/api/v1/auth`. 쿠키를 쓰거나 만드는 `/auth/login`·`/auth/refresh`는 `Origin`(없으면 `Sec-Fetch-Site`)이 허용 목록(웹 origin)이 아니면 403, 운영에서는 둘 다 없어도 403. 그 밖의 API는 Bearer 헤더만 받으므로 CSRF 대상이 아니다. 운영이 아닌 환경(개발·테스트)은 신뢰하는 환경으로 보고 루프백 origin(`http://localhost:*`, `127.0.0.1`)도 받는다. 운영에서는 `WEAVE_EXTRA_WEB_ORIGINS`(개발 VM 프록시용)를 설정하면 기동하지 않는다.
+- 소유권 이전은 비밀번호를 다시 확인한다(`PasswordLoginService.confirm`, 사용자별 `rl:reauth:{uid}` 15분에 5번). Entra 연결 뒤에는 OIDC 재인증(`prompt=login`)으로 바꾼다.
 - Refresh 토큰 재사용이 감지되면(이미 교체된 토큰으로 요청이 오면) 해당 세션 계열 전체를 폐기한다. 단, 여러 탭이 같은 쿠키로 거의 동시에 갱신하는 경우를 위해 **직전 토큰은 교체 후 30초 동안** 받아 준다(`sessions.prev_refresh_token_hash`, `rotated_at`). 이때는 세션을 그대로 두고 Access만 새로 발급하며 쿠키는 바꾸지 않는다(이 브라우저는 이긴 탭이 받은 새 쿠키를 이미 공유한다). 두 번 이상 지난 토큰이나 30초가 지난 직전 토큰은 재사용으로 본다.
 - 로그인 잠금(AUTH-02): 이메일별 Redis 카운터 `rl:login-email:{sha256(email)}`를 argon2 검증 **전에** INCR해서 판정한다. 5회를 넘는 시도는 검증 없이 `423 ACCOUNT_LOCKED`(Retry-After), 5번째 실패부터 15분, 성공하면 초기화. 동시에 많이 보내도 비밀번호는 5번까지만 확인된다. 없는 이메일도 같은 카운터·같은 응답을 쓰고, 어떤 경우든 argon2 검증을 한 번 해서 응답 시간으로 계정 존재가 드러나지 않게 한다.
 - SSO는 OIDC Authorization Code + PKCE로 한다. `AuthProvider` 인터페이스는 `getAuthorizeUrl()`과 `exchangeCode()` 두 가지다.
@@ -607,7 +623,7 @@ Worker:
 ### 8.7 예약 작업 (Worker cron)
 | 작업 | 주기 | 관련 ID |
 |---|---|---|
-| jobs 아웃박스 처리 — 레인별 동시 실행: push 4(`notify.push`), mail 2(`mail.invite`·`notify.email`), files 2(`file.process`·`avatar.process`), notify 2(`notify.message`·`notify.reaction`) | 상시 (`jobs:wake` + 1초 폴링) | MSG-03, NOTI-02~06, FILE-02, WS-03 |
+| jobs 아웃박스 처리 — 레인별 동시 실행: push 4(`notify.push`), mail 2(`mail.invite`·`notify.email`), files 2(`file.process`·`avatar.process`·`workspace_icon.process`), notify 2(`notify.message`·`notify.reaction`) | 상시 (`jobs:wake` + 1초 폴링) | MSG-03, NOTI-02~06, FILE-02, WS-03 |
 | 만료된 상태 메시지 지우기 → `user.updated` | 1분 | PRES-03 |
 | 90일 지난 Activity 삭제 | 1시간 | NOTI-02 |
 | 방해금지(수동·스케줄) 시작·끝 → `user.updated`(dndUntil). 마지막으로 알린 값은 Redis `dnd:last:{uid}` | 1분 | NOTI-05 |
@@ -615,6 +631,7 @@ Worker:
 | 소프트 삭제한 지 30일 지난 메시지 본문 지우기 | 1일 | 03 §17 Q3 |
 | 오래된 events 파티션 DROP | 1일 | §7.4 |
 | 만료된 초대, 세션, 티켓 정리 | 1시간 | WS-03, AUTH-05 |
+| 30일 지난 slug 이력(`workspace_slug_history`) 지우기 | 1시간 | WS-05 |
 
 ---
 
@@ -679,6 +696,8 @@ apps/web/src
 | 전송 대기열 | Zustand(화면) + **IndexedDB**(`weave-outbox`, 사용자별) | 오프라인 전송 (RT-05). 보낸 순서대로 하나의 실행기가 보내고, 앞 메시지가 네트워크 오류면 멈춘다. WS `ready`·`online`에서 다시 보낸다(같은 `clientMsgId`). 새로고침 후 bootstrap 때 되살린다 |
 | 레일 안 읽음 요약 (WS-02) | 불러온 워크스페이스: 사이드바 상태에서 계산 / 안 불러온 워크스페이스: Zustand `stores/rail.ts` | `GET /workspaces` 요약 → 같은 WS 연결의 이벤트로 갱신(다른 사람 루트 메시지 → 점). 이벤트만으로 계산할 수 없는 변화(`read_state.updated`, `channel.prefs_updated`, 보관, 내보내짐, `resync_required`)는 요약만 다시 받는다(500ms 디바운스). 안 불러온 워크스페이스의 커서도 보관해 재연결 때 함께 보낸다. 한계: 안 불러온 워크스페이스는 음소거 여부를 모르므로 음소거한 대화방의 새 메시지도 점을 켠다(메시지마다 요약을 다시 받지 않기 위해서. 워크스페이스를 열면 바로잡힌다) |
 | 마지막 위치 (AUTH-02, WS-02) | localStorage `weave:last-location:{userId}` | `/` → 마지막 워크스페이스, `/w/:wid` → 그 워크스페이스의 마지막 대화방. 사이드바에 없으면 #general |
+| slug 주소 (WS-05) | URL `/s/:slug/*` → `GET /workspaces/by-slug/{slug}` | 앱 안 주소는 ID 기준(`/w/:wid`)이라 slug가 바뀌어도 기존 링크는 깨지지 않는다. `/s/…`는 사람이 읽는 주소이고, 이전 slug도 30일 동안 같은 워크스페이스로 보낸다. 404면 "찾을 수 없음" 안내 |
+| 관리 화면 (ADM-01·02, WS-05) | URL `/w/:wid/admin?tab=members\|settings` + TanStack Query(멤버 목록 무한 페이지) | 관리자·소유자만(메뉴도 숨긴다). 응답·`member.*`·`user.updated` 이벤트는 `setQueryData`로 목록에 반영한다 |
 | 사이드바 표시 설정 (CH-08) | localStorage `weave:sidebar` | 섹션 접기, 정렬(알파벳순/최근 활동순). 음소거는 서버(`PATCH /channels/:cid/me`) |
 | 임시 저장 | Zustand `drafts`(즉시, 사이드바 ✏️) + 서버 1초 디바운스 PUT / 비면 DELETE. bootstrap `drafts`로 복원 | `draft.updated`(다른 기기). 보내면 서버가 지우므로 로컬만 지운다. 입력창은 열릴 때의 값으로 시작한다(열려 있는 동안 다른 기기 변경은 덮어쓰지 않는다) |
 | 스레드 (THR) | Zustand `threads[rootId]` (루트·답글·팔로우) | `GET …/messages/:root/replies` + `message.*`·`reaction.*`·`thread.updated`·`thread_follow.updated`·`thread_read.updated`로 직접 병합. 채널 타임라인 포함 = `threadRootId == null \|\| alsoSendToChannel` |
@@ -759,7 +778,8 @@ apps/web/src
 |---|---|---|
 | 단위 | Vitest | 권한 정책, 검색 수식어 파서, 메시지 렌더러(XSS 케이스), 알림 대상 계산 |
 | 통합 | Vitest + Testcontainers (PG, Redis, SeaweedFS) | API 엔드포인트, 트랜잭션, `channel_seq` 동시성, 이벤트 발행 |
-| **권한** | 정책 테이블에서 자동 생성 | 03 §12의 모든 조합 × REST/WS/검색/파일 경로 (ADM-03) |
+| **권한** | 정책 테이블에서 자동 생성 | 03 §12의 모든 조합 × REST/WS/검색/파일 경로 (ADM-03). 조합: `common/permission/policy.test.ts`(§12 모든 행 × 역할·관계), 관리 행 HTTP: `test/integration/adm.test.ts`. 경로: `domain.test.ts`·`m2`·`m3`(파일·검색)·`m3-security`(알림)·`m4-qa`(`/sync`)·`test/realtime/gateway.test.ts`. 모든 엔드포인트를 훑는 테스트는 아직 없다(03 ADM-03 첫 조건) |
+| 보안 헤더 | Playwright | 5180(serve-proxied)의 CSP·nosniff·HSTS(https일 때만), 브라우저 CSP 위반 0건, 쿠키 속성·CSRF(`tests/e2e/specs/adm-04-security.spec.ts`). 운영 HTTPS(Secure 쿠키, WSS, API HSTS)는 운영 연결 때 (08 §4) |
 | 실시간 | 다중 클라이언트 시나리오 | 끊김·재연결, 이벤트 순서 뒤바뀜, Gateway 구멍 보충(PUBLISH 누락 주입), 같은 clientMsgId로 재전송 |
 | E2E | Playwright (브라우저 2개 동시) | 핵심 흐름: 가입 → 워크스페이스 → 채널 → 메시지 → 스레드 → 검색 → 알림 |
 | IME | Playwright + 조합 입력 이벤트 | 한글 조합 중 Enter (MSG-01) |
@@ -798,4 +818,5 @@ apps/web/src
 
 ## 16. 다음 단계
 - M1~M4 완료(진행 표는 00). M4에서 데스크톱 셸(§3.2)과 `focus.clientType=desktop` 알림 우선순위(§8.5 4단계)를 Linux VM의 실제 Electron 앱으로 확인했다. 설치 파일·서명·자동 업데이트는 Windows/macOS 실기기 QA가 남았다(R4).
-- 다음은 ADM(WS-04~06, ADM-01~04)에서 `member.deactivated`·`workspace.updated` 이벤트와 `/workspaces/{wid}/members` 계열 엔드포인트를 만든다.
+- ADM(WS-05·06, ADM-01~04) 완료(2026-12-09): 관리 API(§6.2), `member.*`·`workspace.updated` 이벤트(§7.3), 끊긴 사이 빠진 워크스페이스 처리(§7.5 6번), 비활성화는 워크스페이스 단위 차단(§8.1), 웹 보안 헤더(§6.1). WS-04 도메인 자동 가입(`/workspaces/discover`)은 남았다.
+- 다음은 UX-04 반응형(11주차)과 안정화(부하·재연결 테스트, 운영 HTTPS 확인, 데스크톱 실기기 QA)다.

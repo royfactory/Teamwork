@@ -47,3 +47,65 @@ describe('ADM-03 권한 매트릭스 (03 §12)', () => {
     });
   }
 });
+
+// 03 §12 ADM 행: 워크스페이스 설정 변경 / 멤버 비활성화(⁴ 관리자는 일반 멤버만) / 관리자 지정·해제 / slug 변경·소유권 이전
+const ROLES: WorkspaceRole[] = ['member', 'admin', 'owner'];
+const WS_ACTIONS: Array<[Action, Record<WorkspaceRole, boolean>]> = [
+  ['workspace.update_settings', { member: false, admin: true, owner: true }],
+  ['workspace.list_members', { member: false, admin: true, owner: true }],
+  ['workspace.change_slug', { member: false, admin: false, owner: true }],
+  ['workspace.transfer_ownership', { member: false, admin: false, owner: true }],
+];
+/** [행위자, 대상] → 허용 여부. 자기 자신은 별도 */
+const MEMBER_ACTIONS: Array<[Action, Record<`${WorkspaceRole}>${WorkspaceRole}`, boolean>]> = [
+  [
+    'member.deactivate',
+    {
+      'member>member': false,
+      'member>admin': false,
+      'member>owner': false,
+      'admin>member': true,
+      'admin>admin': false,
+      'admin>owner': false,
+      'owner>member': true,
+      'owner>admin': true,
+      'owner>owner': false,
+    },
+  ],
+  [
+    'member.change_role',
+    {
+      'member>member': false,
+      'member>admin': false,
+      'member>owner': false,
+      'admin>member': false,
+      'admin>admin': false,
+      'admin>owner': false,
+      'owner>member': true,
+      'owner>admin': true,
+      'owner>owner': false,
+    },
+  ],
+];
+
+describe('ADM-01 ADM-02 WS-05 권한 매트릭스 (03 §12 관리 행)', () => {
+  for (const [action, expected] of WS_ACTIONS)
+    for (const role of ROLES)
+      it(`${action} — ${role}: ${expected[role] ? '허용' : '거부'}`, () => {
+        expect(can({ role }, action)).toBe(expected[role]);
+      });
+  for (const [action, expected] of [
+    ...MEMBER_ACTIONS,
+    ['member.reactivate', MEMBER_ACTIONS[0]![1]] as const,
+  ])
+    for (const actor of ROLES)
+      for (const target of ROLES) {
+        const want = expected[`${actor}>${target}`];
+        it(`${action} — ${actor} → ${target}: ${want ? '허용' : '거부'}`, () => {
+          expect(can({ role: actor }, action, { targetRole: target })).toBe(want);
+        });
+        it(`${action} — ${actor} → 자기 자신(${target}): 거부`, () => {
+          expect(can({ role: actor }, action, { targetRole: target, isSelf: true })).toBe(false);
+        });
+      }
+});

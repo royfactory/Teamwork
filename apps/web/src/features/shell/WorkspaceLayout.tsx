@@ -1,6 +1,6 @@
 import type { ReadAllResponse } from '@weave/shared';
 import { Banner, Button, Spinner } from '@weave/ui';
-import { RefreshCw, WifiOff } from 'lucide-react';
+import { Info, RefreshCw, WifiOff } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useNavigate, useParams } from 'react-router';
 import { api, setSession } from '../../api/client';
@@ -21,6 +21,9 @@ import { isDesktop } from '../../platform/desktopBridge';
 import { DesktopIntegration } from './DesktopIntegration';
 import { DesktopLinkOffer } from './DesktopLinkOffer';
 import { useBootstrap, useMyWorkspaces, useResync, useSummaryRefresh } from './useWorkspaceData';
+import { exitWorkspace, isGone, useWorkspaceExit, verifyMembership } from './useWorkspaceExit';
+import { useQueryClient } from '@tanstack/react-query';
+import { useShellNotice } from '../../stores/shellNotice';
 
 // 대화상자는 열 때 불러온다 (초기 번들 줄이기)
 const CreateChannelDialog = lazy(() =>
@@ -47,6 +50,9 @@ const StatusDialog = lazy(() =>
 const DndDialog = lazy(() =>
   import('../notifications/DndDialog').then((m) => ({ default: m.DndDialog })),
 );
+const LeaveWorkspaceDialog = lazy(() =>
+  import('../dialogs/LeaveWorkspaceDialog').then((m) => ({ default: m.LeaveWorkspaceDialog })),
+);
 const SettingsDialog = lazy(() =>
   import('../settings/SettingsDialog').then((m) => ({ default: m.SettingsDialog })),
 );
@@ -63,6 +69,7 @@ type DialogName =
   | 'dnd'
   | 'notifySettings'
   | 'desktopSettings'
+  | 'leave'
   | null;
 
 const IS_DESKTOP = isDesktop();
@@ -92,6 +99,12 @@ export function WorkspaceLayout() {
   // NOTI-04 알림 클릭 이동·권한 변화·Web Push 구독
   useNotificationsBoot();
   const searchRef = useRef<SearchBarHandle>(null);
+  const qc = useQueryClient();
+  // 소켓 처리기는 한 번만 등록한다 → 지금 주소·navigate는 ref로 읽는다
+  const nav = useRef({ wid, navigate });
+  nav.current = { wid, navigate };
+  // ADM-02/WS-06 내가 빠진 워크스페이스를 닫고 안내한다
+  useWorkspaceExit();
 
   useEffect(() => {
     // RT-05 다시 연결되면(또는 브라우저가 온라인이 되면) 전송 대기열을 순서대로 보낸다
@@ -99,6 +112,14 @@ export function WorkspaceLayout() {
       onResync: resync,
       onOpen: () => void flush(),
       onSummaryStale: refreshSummary,
+      // 끊긴 사이 빠진 워크스페이스: bootstrap이 404·403이면 나간 것으로 처리한다
+      onMissingWorkspaces: (wids) => {
+        for (const w of wids)
+          void verifyMembership(qc, w).then((r) => {
+            if (r === 'gone')
+              exitWorkspace(qc, nav.current.navigate, nav.current.wid, w, 'deactivated');
+          });
+      },
     });
     // FILE-01 드롭 영역 밖에 파일을 놓아도 브라우저가 파일을 열지 않게
     const stopDrop = preventWindowFileDrop();
@@ -152,11 +173,19 @@ export function WorkspaceLayout() {
   }, [workspaces.data, navigate, wid]);
 
   useEffect(() => {
+    if (wid && boot.isError && isGone(boot.error))
+      exitWorkspace(qc, navigate, wid, wid, 'deactivated', true);
+  }, [boot.isError, boot.error, wid, qc, navigate]);
+
+  useEffect(() => {
     if (!status) return;
     const timer = setTimeout(() => setStatus(null), 3_000);
     return () => clearTimeout(timer);
   }, [status]);
 
+  // 새로고침 뒤 bootstrap이 404·403이면 일반 오류 화면이 아니라 "빠진 워크스페이스"로 처리한다 (effect가 옮긴다)
+  const bootGone = boot.isError && isGone(boot.error);
+  if (bootGone) return <FullSpinner />;
   if (boot.isError || workspaces.isError)
     return (
       <div role="alert" className="p-8 text-fg-muted">
@@ -181,9 +210,12 @@ export function WorkspaceLayout() {
     return target ? (
       <Navigate to={`/w/${target}`} replace />
     ) : (
-      <Suspense fallback={<FullSpinner />}>
-        <CreateWorkspaceDialog open onOpenChange={() => {}} />
-      </Suspense>
+      <>
+        <ShellNotice />
+        <Suspense fallback={<FullSpinner />}>
+          <CreateWorkspaceDialog open onOpenChange={() => {}} />
+        </Suspense>
+      </>
     );
   }
   if (!ws || !workspaces.data) return <FullSpinner />;
@@ -240,6 +272,7 @@ export function WorkspaceLayout() {
       )}
       {/* DESK-05 웹에서 메시지 링크로 들어왔으면 데스크톱 앱에서 열기를 제안 */}
       {!IS_DESKTOP && <DesktopLinkOffer wid={wid} workspaceSlug={ws.workspace.slug} />}
+      <ShellNotice />
       <p role="status" className="sr-only">
         {status}
       </p>
@@ -267,6 +300,8 @@ export function WorkspaceLayout() {
           onBrowse={() => setDialog('browse')}
           onNewDm={() => setDialog('dm')}
           onInvite={() => setDialog('invite')}
+          onAdmin={(tab) => navigate(`/w/${wid}/admin?tab=${tab}`)}
+          onLeave={() => setDialog('leave')}
         />
         <main aria-label={t('shell.main')} className="flex min-w-0 flex-1 flex-col bg-canvas">
           <Suspense fallback={<FullSpinner />}>
@@ -309,6 +344,13 @@ export function WorkspaceLayout() {
         {dialog === 'invite' && <InviteDialog {...dialogProps('invite')} wid={wid} />}
         {dialog === 'switcher' && <QuickSwitcher {...dialogProps('switcher')} wid={wid} />}
         {dialog === 'status' && <StatusDialog {...dialogProps('status')} />}
+        {dialog === 'leave' && (
+          <LeaveWorkspaceDialog
+            {...dialogProps('leave')}
+            wid={wid}
+            workspaceName={ws.workspace.name}
+          />
+        )}
       </Suspense>
     </div>
   );
@@ -322,6 +364,27 @@ export function WorkspaceIndex() {
   if (!ws || !wid || !userId) return <FullSpinner />;
   const target = pickChannel(userId, wid, ws.channels);
   return target ? <Navigate to={`/w/${wid}/c/${target}`} replace /> : null;
+}
+
+/** ADM-02/WS-06 "워크스페이스에서 빠졌습니다" 같은 셸 안내. 영역은 늘 두고 내용만 바꾼다(낭독) */
+function ShellNotice() {
+  const notice = useShellNotice((s) => s.notice);
+  const clear = useShellNotice((s) => s.clear);
+  return (
+    <div role="status">
+      {notice && (
+        <Banner
+          key={notice.id}
+          icon={<Info size={14} />}
+          className="rounded-none px-4 py-1 text-xs"
+          onDismiss={clear}
+          dismissLabel={t('shell.noticeDismiss')}
+        >
+          {notice.text}
+        </Banner>
+      )}
+    </div>
+  );
 }
 
 function FullSpinner() {

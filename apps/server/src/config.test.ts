@@ -8,6 +8,8 @@ const PROD_SECRETS = {
   WEAVE_PUSH_VAPID_PUBLIC_KEY: 'B'.repeat(87),
   WEAVE_PUSH_VAPID_PRIVATE_KEY: 'p'.repeat(43),
   WEAVE_EMAIL_UNSUBSCRIBE_SECRET: 'u'.repeat(40),
+  // ADM-04 운영은 HTTPS만
+  WEAVE_WEB_ORIGIN: 'https://weave.sae-a.com',
 };
 
 const base = {
@@ -133,5 +135,30 @@ describe('서버 환경변수', () => {
     expect(() => loadConfig({ ...base, WEAVE_EMAIL_UNSUBSCRIBE_SECRET: 'short' })).toThrow(
       /WEAVE_EMAIL_UNSUBSCRIBE_SECRET/,
     );
+  });
+
+  it('ADM-04 운영에서 웹·API 주소가 https가 아니거나 Secure 쿠키를 끄면 기동하지 않는다', () => {
+    const prod = {
+      ...base,
+      ...PROD_SECRETS,
+      NODE_ENV: 'production',
+      WEAVE_JWT_SECRET: 'p'.repeat(40),
+      WEAVE_INVITE_EMAIL_DOMAINS: 'sae-a.com',
+    };
+    expect(() => loadConfig(prod)).not.toThrow();
+    expect(() => loadConfig({ ...prod, WEAVE_WEB_ORIGIN: 'http://weave.sae-a.com' })).toThrow(
+      /WEAVE_WEB_ORIGIN/,
+    );
+    expect(() =>
+      loadConfig({ ...prod, WEAVE_PUBLIC_API_URL: 'http://weave.sae-a.com/api/v1' }),
+    ).toThrow(/WEAVE_PUBLIC_API_URL/);
+    expect(() => loadConfig({ ...prod, WEAVE_COOKIE_SECURE: 'false' })).toThrow(
+      /WEAVE_COOKIE_SECURE/,
+    );
+    expect(() =>
+      loadConfig({ ...prod, WEAVE_EXTRA_WEB_ORIGINS: 'https://x.cloudfront.net' }),
+    ).toThrow(/WEAVE_EXTRA_WEB_ORIGINS/);
+    // 개발에서는 http 로컬 주소를 쓴다
+    expect(loadConfig(base).WEAVE_COOKIE_SECURE).toBe(false);
   });
 });

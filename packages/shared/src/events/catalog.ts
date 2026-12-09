@@ -6,6 +6,7 @@ import { DraftUpdatedPayload } from '../schemas/drafts.js';
 import { MessageDto, ReadStateDto, ThreadFollowDto } from '../schemas/messages.js';
 import { ThreadReadStateDto, ThreadSummaryDto } from '../schemas/threads.js';
 import { UserDto } from '../schemas/users.js';
+import { WorkspaceInfoDto, WorkspaceRole } from '../schemas/workspaces.js';
 
 // 실시간 이벤트 카탈로그 (04 §7.3). 새 이벤트는 add-realtime-event 스킬로 추가한다.
 // 모두 DB(events)에 기록되고 seq가 있다. 기록하지 않는 입력 중·프레즌스는 protocol.ts의 ephemeral 프레임이다.
@@ -52,6 +53,22 @@ export const EVENT_PAYLOADS = {
   'draft.updated': DraftUpdatedPayload,
   /** WS-03 초대를 수락해 새 멤버가 들어옴 (워크스페이스 전체). 사용자 목록에 추가한다 */
   'member.joined': z.object({ user: UserDto }),
+
+  // ── ADM ──
+  /** WS-05 이름·slug·아이콘·설정·소유자가 바뀜 (워크스페이스 전체) */
+  'workspace.updated': z.object({ workspace: WorkspaceInfoDto }),
+  /** ADM-01 역할 변경·소유권 이전 (워크스페이스 전체). 내 역할이면 관리 메뉴를 다시 그린다 */
+  'member.role_changed': z.object({ userId: z.uuid(), role: WorkspaceRole }),
+  /**
+   * ADM-02 비활성화 (워크스페이스 전체, 본인 포함). 이름 옆 "(비활성화됨)", 멘션 자동완성·DM 대상에서 뺀다.
+   * 본인 연결은 이 이벤트(userId = 나)를 마지막으로 그 워크스페이스 이벤트가 끊긴다. 연결은 닫히지 않는다 —
+   * 클라이언트는 이 이벤트를 "그 워크스페이스에서 빠짐" 신호로 보고 레일에서 지운다 (다른 워크스페이스는 그대로)
+   */
+  'member.deactivated': z.object({ userId: z.uuid() }),
+  /** ADM-02 재활성화 (워크스페이스 전체). 활성 사용자 목록으로 되돌린다 */
+  'member.reactivated': z.object({ user: UserDto, role: WorkspaceRole }),
+  /** WS-06 나가기 (워크스페이스 전체, 본인 포함). 본인 연결은 이 이벤트 뒤 그 워크스페이스 구독이 끊긴다 */
+  'member.left': z.object({ userId: z.uuid() }),
 } as const;
 
 function ReactionChange() {

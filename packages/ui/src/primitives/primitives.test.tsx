@@ -168,3 +168,35 @@ describe('Tooltip', () => {
     expect(screen.getByText('x')).not.toHaveAttribute('data-state');
   });
 });
+
+describe('Button / TextField (ADM 디자인 검토 H1·M3)', () => {
+  it('UX-06 loading이면 disabled 대신 aria-disabled: 포커스가 남고 클릭·제출은 막는다', async () => {
+    const { Button } = await import('./Button.js');
+    const onClick = vi.fn();
+    const onSubmit = vi.fn((e: Event) => e.preventDefault());
+    render(
+      <form onSubmit={(e) => onSubmit(e.nativeEvent)}>
+        <Button type="submit" loading onClick={onClick}>
+          저장
+        </Button>
+      </form>,
+    );
+    const btn = screen.getByRole('button', { name: '저장' });
+    btn.focus();
+    expect(btn).not.toHaveAttribute('disabled');
+    expect(btn).toHaveAttribute('aria-disabled', 'true');
+    expect(btn).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(btn);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(btn);
+  });
+
+  it('UX-06 오류가 있어도 도움말과 오류를 둘 다 aria-describedby로 읽는다', async () => {
+    const { TextField } = await import('./TextField.js');
+    render(<TextField label="크기" hint="1~1024" error="범위를 벗어났습니다" />);
+    const input = screen.getByLabelText('크기');
+    expect(input).toHaveAccessibleDescription('범위를 벗어났습니다 1~1024');
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+  });
+});

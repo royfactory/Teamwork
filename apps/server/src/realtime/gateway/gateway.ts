@@ -58,6 +58,16 @@ interface Conn {
   presence: ConnPresence;
 }
 
+/** member.deactivated / member.left면 빠진 사용자 ID */
+export const removedUserId = (e: Pick<WireEvent, 'type' | 'data'>): string | undefined =>
+  e.type === 'member.deactivated' || e.type === 'member.left'
+    ? (e.data as { userId?: string } | null)?.userId
+    : undefined;
+
+/** 이 이벤트가 이 사용자를 워크스페이스에서 빼는가 (member.deactivated / member.left) */
+export const removesMember = (userId: string, e: Pick<WireEvent, 'type' | 'data'>) =>
+  removedUserId(e) === userId;
+
 /** 워크스페이스 범위 ephemeral(입력 중) Pub/Sub 채널 */
 export const ephemeralChannel = (wid: string) => `eph:${wid}`;
 /** PRES-02 typing: **사용자당** 10초에 20번 (탭을 여러 개 열어도 합산) */
@@ -620,6 +630,27 @@ export class Gateway {
     sub.cursor = e.seq;
     if (allowed)
       this.send(conn, { t: 'event', wid: e.wid, seq: e.seq, type: e.type, data: e.data });
+    // ADM-02 / WS-06: 비활성화되거나 나간 사람의 연결은 이 이벤트까지 받은 뒤 그 워크스페이스 구독을 즉시 뺀다.
+    // 연결은 닫지 않는다(다른 워크스페이스는 계속 받는다). 이 이벤트가 클라이언트에게 "워크스페이스에서 빠짐" 신호다 (08 D-ADM02)
+    if (removesMember(conn.userId, e)) conn.subs.delete(e.wid);
+    // PRES-01 ADM-02: 빠진 사람과 더는 워크스페이스를 함께 쓰지 않으면 프레즌스 구독도 정리한다 (양방향:
+    // 빠진 사람이 보던 동료, 동료가 보던 빠진 사람). onWatch가 현재 멤버십으로 다시 걸러 남은 목록만 둔다
+    const gone = removedUserId(e);
+    if (gone && (conn.userId === gone || conn.watching.has(gone))) this.revalidateWatch(conn);
+  }
+
+  /** 현재 watching 목록을 지금 멤버십으로 다시 거른다 (빠진 항목만 해제, 새 항목은 없다) */
+  private revalidateWatch(conn: Conn) {
+    if (conn.watching.size === 0) return;
+    const ids = [...conn.watching];
+    conn.chain = conn.chain
+      .then(() => this.onWatch(conn, ids))
+      .catch((err: unknown) =>
+        this.o.logger.error(
+          { err: loggableError(err), userId: conn.userId },
+          'presence revalidate failed',
+        ),
+      );
   }
 
   private send(conn: Conn, frame: ServerFrame) {

@@ -26,10 +26,17 @@ import { QuickSwitchController } from './search/quick-switch.js';
 import { ThreadsController } from './threads/threads.controller.js';
 import { ThreadsService } from './threads/threads.service.js';
 import { WorkspacesController } from './workspaces/workspaces.controller.js';
+import {
+  WorkspaceAdminController,
+  WorkspaceIconController,
+} from './workspaces/workspace-admin.controller.js';
+import { WorkspaceAdminService } from './workspaces/workspace-admin.service.js';
 
 @Module({
   controllers: [
     WorkspacesController,
+    WorkspaceAdminController,
+    WorkspaceIconController,
     ChannelsController,
     MessagesController,
     ThreadsController,
@@ -57,6 +64,7 @@ import { WorkspacesController } from './workspaces/workspaces.controller.js';
     FilesService,
     SearchService,
     SyncService,
+    WorkspaceAdminService,
   ],
 })
 export class DomainModule {}

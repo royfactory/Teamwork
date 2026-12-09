@@ -30,6 +30,7 @@ import { CONFIG, CONNECTIONS, DB } from '../../common/infra/tokens.js';
 import { hitBy } from '../../common/rate-limit/rate-limit.js';
 import type { Config } from '../../config.js';
 import { can } from '../../common/permission/policy.js';
+import { PROVISIONAL } from '../../common/defaults/provisional.js';
 import { Publisher } from '../../realtime/publisher/publisher.js';
 import { ChannelsService } from '../channels/channels.service.js';
 import { toUserDto } from '../users/user.mapper.js';
@@ -389,10 +390,11 @@ export class InvitesService {
       });
       if (existing?.status === 'active') return respond(existing.role as WorkspaceRole);
 
+      // 03 §17 Q7 잠정(08 D-Q7): 나갔던 사람은 예전 역할을 돌려받지 않고 일반 멤버로 시작한다
       if (existing)
         await tx
           .update(workspaceMembers)
-          .set({ status: 'active', joinedAt: new Date() })
+          .set({ status: 'active', role: PROVISIONAL.rejoinRole, joinedAt: new Date() })
           .where(and(eq(workspaceMembers.workspaceId, w.id), eq(workspaceMembers.userId, u.id)));
       else
         await tx
@@ -427,7 +429,7 @@ export class InvitesService {
         : [];
       for (const c of [general, ...joinable.filter((c) => c.id !== general.id)])
         await this.channels.addMembersTx(tx, events, c, [u.id]);
-      return respond(existing ? (existing.role as WorkspaceRole) : 'member');
+      return respond(existing ? PROVISIONAL.rejoinRole : 'member');
     });
     return result;
   }

@@ -29,6 +29,7 @@ import { CONFIG, CONNECTIONS, DB } from '../../common/infra/tokens.js';
 import type { Connections } from '../../common/infra/connections.js';
 import { limitWrite, rateLimit } from '../../common/rate-limit/rate-limit.js';
 import { ZodPipe } from '../../common/validation/zod.pipe.js';
+import { assertSameOrigin } from '../../common/security/csrf.js';
 import type { Config } from '../../config.js';
 import { Publisher } from '../../realtime/publisher/publisher.js';
 import { applyBrowserTimezone } from '../users/timezone.js';
@@ -62,6 +63,7 @@ export class AuthController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<SessionResponse> {
     if (!this.config.WEAVE_AUTH_PASSWORD_LOGIN) throw notFound();
+    this.assertSameOrigin(req);
     await rateLimit(this.conn.redis, 'login-ip', req.ip, 30, 60);
     let user = await this.passwords.verify(body.email, body.password);
     // AUTH-06 시간대 기본값은 브라우저 시간대 (직접 고른 적이 없을 때만)
@@ -94,6 +96,7 @@ export class AuthController {
     @Req() req: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<SessionResponse> {
+    this.assertSameOrigin(req);
     const presented = req.cookies[REFRESH_COOKIE];
     const rotated = presented ? await this.sessions.rotate(presented, { ip: req.ip }) : null;
     if (!rotated) {
@@ -167,6 +170,15 @@ export class AuthController {
     return { ticket, expiresAt: new Date(Date.now() + ttl * 1000).toISOString() };
   }
 
+  /** ADM-04 쿠키를 만들거나 쓰는 경로는 우리 웹에서 온 요청만 받는다 (CSRF) */
+  private assertSameOrigin(req: FastifyRequest) {
+    assertSameOrigin(
+      req.headers,
+      [this.config.WEAVE_WEB_ORIGIN, ...this.config.WEAVE_EXTRA_WEB_ORIGINS],
+      this.config.NODE_ENV === 'production',
+    );
+  }
+
   private setRefreshCookie(reply: FastifyReply, token: string) {
     reply.setCookie(REFRESH_COOKIE, token, {
       httpOnly: true,
@@ -177,6 +189,11 @@ export class AuthController {
     });
   }
   private clearRefreshCookie(reply: FastifyReply) {
-    reply.clearCookie(REFRESH_COOKIE, { path: COOKIE_PATH });
+    reply.clearCookie(REFRESH_COOKIE, {
+      path: COOKIE_PATH,
+      httpOnly: true,
+      secure: this.config.WEAVE_COOKIE_SECURE,
+      sameSite: 'lax',
+    });
   }
 }

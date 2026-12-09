@@ -31,7 +31,11 @@ export function SearchFilters({
 
   const people = useMemo(
     () =>
-      Object.values(ws.users).map((u) => ({ value: u.name, label: displayName(u), hint: u.title })),
+      Object.values(ws.users).map((u) => ({
+        value: u.name,
+        label: displayName(u),
+        hint: u.title ?? null,
+      })),
     [ws.users],
   );
   const channels = useMemo(

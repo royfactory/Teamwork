@@ -93,6 +93,10 @@ export const outbox = {
       : [...memory.values()].filter((i) => i.userId === userId);
     return rows.sort(byOrder);
   },
+  /** ADM-02/WS-06 빠진 워크스페이스의 대기열을 버린다 (다시 보내도 서버가 거절한다) */
+  async removeWorkspace(userId: string, wid: string): Promise<void> {
+    for (const i of await this.list(userId)) if (i.wid === wid) await this.remove(i.clientMsgId);
+  },
   /** 테스트용 */
   async clear(): Promise<void> {
     memory.clear();

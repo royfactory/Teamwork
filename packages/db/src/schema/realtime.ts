@@ -26,6 +26,8 @@ export const JOB_KINDS = [
   'notify.email',
   /** NOTI-04 Web Push 한 구독에 한 건 (작업 트랜잭션 밖에서 보낸다) */
   'notify.push',
+  /** WS-05 워크스페이스 아이콘 정사각형 32/72/192 */
+  'workspace_icon.process',
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

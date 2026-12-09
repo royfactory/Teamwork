@@ -1,5 +1,5 @@
 import type { WorkspaceDto } from '@weave/shared';
-import { avatarSrc } from '../../lib/avatar';
+import { avatarSrc, workspaceIconSrc } from '../../lib/avatar';
 import { Avatar, IconButton, Menu, WorkspaceRailItem } from '@weave/ui';
 import { LogOut, Plus, Settings } from 'lucide-react';
 import { useNavigate } from 'react-router';
@@ -55,7 +55,9 @@ export function Rail({
       className="flex w-[68px] shrink-0 flex-col items-center gap-3 bg-rail py-3"
     >
       <ul className="flex flex-col items-center gap-3">
-        {workspaces.map((w, i) => {
+        {workspaces.map((listed, i) => {
+          // 불러온 워크스페이스는 workspace.updated로 고친 스토어 값(이름·아이콘)을 먼저 쓴다 (WS-05)
+          const w = { ...listed, ...byWs[listed.id]?.workspace };
           const sum = railSummary(w.id, byWs[w.id], summaries);
           const parts = [
             w.name,
@@ -77,7 +79,8 @@ export function Rail({
                 hasUnread={sum.hasUnread}
                 mentionCount={sum.mentionCount}
                 mentionLabel={t('shell.railMentions', { count: sum.mentionCount })}
-                iconUrl={w.iconUrl}
+                // 레일 칸 40px (06 §5.2)
+                iconUrl={workspaceIconSrc(w, 40)}
                 onNavigate={(e) => {
                   e.preventDefault();
                   navigate(`/w/${w.id}`);

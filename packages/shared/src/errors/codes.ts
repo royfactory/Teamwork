@@ -40,6 +40,10 @@ export const ERROR_CODES = {
   FILE_LAST_ATTACHMENT: 409,
   /** NOTI-04 Web Push 구독 정보가 올바르지 않음 (https 엔드포인트·키) */
   PUSH_SUBSCRIPTION_INVALID: 400,
+  /** WS-06 소유자는 소유권을 이전한 뒤에만 나갈 수 있다 */
+  OWNER_MUST_TRANSFER: 409,
+  /** ADM-01 소유권 이전 전 비밀번호 재확인 실패. 401이 아니다(로그인 세션은 그대로) */
+  PASSWORD_CONFIRMATION_FAILED: 403,
   RATE_LIMITED: 429,
   INTERNAL: 500,
   SERVICE_UNAVAILABLE: 503,

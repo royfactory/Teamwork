@@ -4,11 +4,13 @@ import type {
   BootstrapResponse,
   DraftDto,
   FileDto,
+  InactiveUserDto,
   ListRepliesResponse,
   MessageDto,
   SidebarChannelDto,
   ThreadFollowDto,
   UserDto,
+  WorkspaceRole,
 } from '@weave/shared';
 import { LIMITS } from '@weave/shared';
 import { create } from 'zustand';
@@ -53,12 +55,29 @@ export interface ChannelMessages {
   hasMoreBefore: boolean;
   hasMoreAfter: boolean;
 }
+/** ADM-02/WS-06 이 워크스페이스에서 빠진 사람 (화면 표시용 표식. 서버 DTO에는 없다) */
+export type InactiveStatus = 'deactivated' | 'left';
+/**
+ * 스토어의 사용자: 서버 UserDto + 비활성 표식.
+ * 비활성화됐거나 나간 사람도 남은 메시지의 이름을 그리려고 `users`에 둔다(bootstrap `inactiveUsers`).
+ * 멘션 자동완성·DM·사람 선택·빠른 전환기는 `activeUsers()`만 쓴다
+ */
+export type WsUser =
+  | (UserDto & { inactive?: undefined })
+  /** 비활성 사용자는 최소 프로필만 온다(이메일·직함·시간대·상태 없음). 이벤트로 빠진 사람은 전체 프로필이 남아 있을 수 있다 */
+  | (InactiveUserDto & Partial<UserDto> & { inactive: InactiveStatus });
+
 export interface WorkspaceState {
   wid: string;
   me: BootstrapResponse['me'];
   workspace: BootstrapResponse['workspace'];
   channels: Record<string, SidebarChannelDto>;
-  users: Record<string, UserDto>;
+  users: Record<string, WsUser>;
+  /**
+   * 내가 이 워크스페이스에서 빠졌다(ADM-02 비활성화, WS-06 나가기). 셸이 보고 다른 워크스페이스로 옮기고 안내한다.
+   * 이 뒤로는 이 워크스페이스 이벤트가 오지 않는다(게이트웨이가 구독을 뺀다)
+   */
+  removed?: InactiveStatus;
   /** 마지막으로 반영한 이벤트 seq */
   cursor: number;
   messages: Record<string, ChannelMessages>;
@@ -140,6 +159,12 @@ interface Store {
   /** MSG-10 null이면 지운다 */
   setDraft(wid: string, key: string, draft: DraftDto | null): void;
   setManualAway(wid: string, away: boolean): void;
+  /** WS-05·ADM-01 REST 응답(WorkspaceDetailDto)을 바로 반영한다. 같은 내용의 workspace.updated가 뒤따라도 결과가 같다 */
+  setWorkspace(wid: string, info: Partial<BootstrapResponse['workspace']>): void;
+  /** ADM-01 내 역할 (소유권 이전 응답 등) */
+  setMyRole(wid: string, role: WorkspaceRole): void;
+  /** ADM-02/WS-06 빠진 워크스페이스를 버린다 */
+  drop(wid: string): void;
 }
 
 /** 메시지 하나를 채널 목록과 스레드 캐시(루트·답글) 모두에서 고친다. fn이 null을 돌려주면 뺀다 */
@@ -230,6 +255,24 @@ export function mergeMessages(a: MessageDto[], b: MessageDto[]): MessageDto[] {
   for (const m of a) map.set(m.id, m);
   for (const m of b) map.set(m.id, m);
   return [...map.values()].sort((x, y) => x.seq - y.seq);
+}
+
+/** 멘션 자동완성·DM 대상·사람 선택·빠른 전환기용 활성 사용자 (ADM-02) */
+export const activeUsers = (w: Pick<WorkspaceState, 'users'>): UserDto[] =>
+  Object.values(w.users).filter((u) => !u.inactive);
+
+function setRole(w: WorkspaceState, userId: string, role: WorkspaceRole): WorkspaceState {
+  if (userId !== w.me.userId) return w;
+  return { ...w, me: { ...w.me, role }, workspace: { ...w.workspace, role } };
+}
+
+function markInactive(w: WorkspaceState, userId: string, status: InactiveStatus): WorkspaceState {
+  const u = w.users[userId];
+  const users =
+    u && u.inactive !== status ? { ...w.users, [userId]: { ...u, inactive: status } } : w.users;
+  // 내가 빠졌으면 셸이 이 워크스페이스를 닫는다. 먼저 받은 이유(비활성화/나가기)를 유지한다
+  const removed = userId === w.me.userId ? (w.removed ?? status) : w.removed;
+  return users === w.users && removed === w.removed ? w : { ...w, users, removed };
 }
 
 const countsUnread = (m: MessageDto) => m.kind === 'user' && m.threadRootId === null;
@@ -349,6 +392,29 @@ export function reduceEvent(w: WorkspaceState, e: WeaveEvent): WorkspaceState {
     }
     case 'member.joined':
       return { ...w, users: { ...w.users, [e.data.user.id]: e.data.user } };
+    // ── ADM ──
+    case 'member.deactivated':
+      return markInactive(w, e.data.userId, 'deactivated');
+    case 'member.left':
+      return markInactive(w, e.data.userId, 'left');
+    case 'member.reactivated':
+      // 활성 목록으로 되돌린다 (inactive 표식 없는 새 객체). 역할도 함께 맞춘다
+      return setRole(
+        { ...w, users: { ...w.users, [e.data.user.id]: e.data.user } },
+        e.data.user.id,
+        e.data.role,
+      );
+    case 'member.role_changed':
+      return setRole(w, e.data.userId, e.data.role);
+    case 'workspace.updated': {
+      const info = e.data.workspace;
+      return {
+        ...w,
+        // role은 보는 사람마다 다르므로 페이로드에 없다 → 지금 값을 유지
+        workspace: { ...w.workspace, ...info, role: w.workspace.role },
+        maxFileSizeMb: info.settings.maxFileSizeMb,
+      };
+    }
     case 'channel.member_joined': {
       const ch = e.data.channel;
       const existing = w.channels[ch.id];
@@ -409,8 +475,14 @@ export function reduceEvent(w: WorkspaceState, e: WeaveEvent): WorkspaceState {
         channels: { ...w.channels, [c.id]: { ...c, muted: e.data.muted, notify: e.data.notify } },
       };
     }
-    case 'user.updated':
-      return { ...w, users: { ...w.users, [e.data.user.id]: e.data.user } };
+    case 'user.updated': {
+      // 비활성 사용자의 프로필이 바뀌어도 표식은 남긴다
+      const prev = w.users[e.data.user.id];
+      const user: WsUser = prev?.inactive
+        ? { ...e.data.user, inactive: prev.inactive }
+        : e.data.user;
+      return { ...w, users: { ...w.users, [user.id]: user } };
+    }
   }
 }
 
@@ -427,7 +499,13 @@ export const useWorkspaces = create<Store>((set) => ({
             me: b.me,
             workspace: b.workspace,
             channels: Object.fromEntries(b.channels.map((c) => [c.id, c])),
-            users: Object.fromEntries(b.users.map((u) => [u.id, u])),
+            users: Object.fromEntries([
+              // 비활성 사용자를 먼저 넣는다: 같은 ID가 활성 목록에도 있으면(경합) 활성이 이긴다
+              ...(b.inactiveUsers ?? []).map(
+                (x) => [x.user.id, { ...x.user, inactive: x.status } satisfies WsUser] as const,
+              ),
+              ...b.users.map((u) => [u.id, u] as const),
+            ]),
             cursor: b.eventSeq,
             messages: prev?.messages ?? {},
             pending: prev?.pending ?? {},
@@ -439,7 +517,10 @@ export const useWorkspaces = create<Store>((set) => ({
               (b.drafts ?? []).map((d) => [draftKey(d.channelId, d.threadRootId), d]),
             ),
             manualAway: b.me.manualAway ?? false,
-            maxFileSizeMb: b.limits?.maxFileSizeMb ?? LIMITS.fileMaxSizeMbDefault,
+            maxFileSizeMb:
+              b.workspace.settings?.maxFileSizeMb ??
+              b.limits?.maxFileSizeMb ??
+              LIMITS.fileMaxSizeMbDefault,
           },
         },
       };
@@ -628,4 +709,19 @@ export const useWorkspaces = create<Store>((set) => ({
       }),
     ),
   setManualAway: (wid, away) => set((s) => patchWs(s, wid, (w) => ({ ...w, manualAway: away }))),
+  setWorkspace: (wid, info) =>
+    set((s) =>
+      patchWs(s, wid, (w) => ({
+        ...w,
+        workspace: { ...w.workspace, ...info, role: w.workspace.role },
+        maxFileSizeMb: info.settings?.maxFileSizeMb ?? w.maxFileSizeMb,
+      })),
+    ),
+  setMyRole: (wid, role) => set((s) => patchWs(s, wid, (w) => setRole(w, w.me.userId, role))),
+  drop: (wid) =>
+    set((s) => {
+      if (!s.byWs[wid]) return {};
+      const { [wid]: _gone, ...rest } = s.byWs;
+      return { byWs: rest };
+    }),
 }));

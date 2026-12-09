@@ -21,7 +21,7 @@ import { api } from '../../api/client';
 import { errorText, t } from '../../i18n';
 import { emojiChar } from '../../lib/emoji';
 import { displayName } from '../../lib/names';
-import { useWorkspaces } from '../../stores/workspace';
+import { activeUsers, useWorkspaces } from '../../stores/workspace';
 import { qk } from '../shell/useWorkspaceData';
 import { UserPicker } from './UserPicker';
 
@@ -212,7 +212,7 @@ export function ChannelDetailsDialog({
               {adding && (
                 <div className="mt-2 rounded-lg border border-line p-3">
                   <UserPicker
-                    users={Object.values(ws.users)}
+                    users={activeUsers(ws)}
                     selected={adding}
                     exclude={memberIds}
                     label={t('dialog.details.addMemberSearch')}

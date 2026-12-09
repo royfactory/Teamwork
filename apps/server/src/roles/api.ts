@@ -55,7 +55,15 @@ export async function createApiApp({ config, connections, version, logger }: Rol
   await app.register(helmet, {
     contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
     crossOriginResourcePolicy: { policy: 'same-site' },
-    hsts: config.NODE_ENV === 'production',
+    // ADM-04 HSTS: 1년 + 하위 도메인 (웹 문서와 같은 값, @weave/shared HSTS_VALUE). 운영(HTTPS)에서만
+    hsts:
+      config.NODE_ENV === 'production' ? { maxAge: 31_536_000, includeSubDomains: true } : false,
+    referrerPolicy: { policy: 'no-referrer' },
+  });
+  // ADM-04 API 응답(개인 데이터 JSON)은 브라우저·프록시 캐시에 남기지 않는다. 이미지 경로는 직접 cache-control을 정한다
+  fastify.addHook('onSend', (_req, reply, payload, done) => {
+    if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
+    done(null, payload);
   });
   app.setGlobalPrefix('api/v1');
   app.enableCors({

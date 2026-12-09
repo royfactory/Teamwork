@@ -13,10 +13,22 @@ export interface PolicyContext {
   isAuthor?: boolean;
   /** 워크스페이스 설정 whoCanCreateChannels / whoCanInvite */
   workspaceAllowsMembers?: boolean;
+  /** ADM-01/02 대상 멤버의 역할 */
+  targetRole?: WorkspaceRole;
+  /** ADM-01/02 대상이 자기 자신인가 */
+  isSelf?: boolean;
 }
 
 type Rule = (role: WorkspaceRole, ctx: PolicyContext) => boolean;
 const admin = (role: WorkspaceRole) => role === 'owner' || role === 'admin';
+/**
+ * ADM-02 ⁴ 비활성화·재활성화: 소유자는 관리자·멤버를, 관리자는 일반 멤버만. 소유자와 자기 자신은 대상이 될 수 없다
+ */
+const manageMember: Rule = (role, c) =>
+  !c.isSelf &&
+  !!c.targetRole &&
+  c.targetRole !== 'owner' &&
+  (role === 'owner' || (role === 'admin' && c.targetRole === 'member'));
 
 export const POLICY = {
   /** CH-01 ¹ 워크스페이스 설정이 "모든 멤버"일 때 */
@@ -41,6 +53,21 @@ export const POLICY = {
   'workspace.revoke_invite_link': (role, c) => !!c.isAuthor || admin(role),
   /** FILE-05 첨부 삭제: 올린 사람(isAuthor) 또는 관리자 */
   'file.delete': (role, c) => !!c.isAuthor || admin(role),
+  /** WS-05 워크스페이스 설정(이름·아이콘·기본 채널·초대 권한·파일 한도) 변경 */
+  'workspace.update_settings': (role) => admin(role),
+  /** WS-05 slug 변경 (소유자만) */
+  'workspace.change_slug': (role) => role === 'owner',
+  /** ADM-01 소유권 이전 (소유자만) */
+  'workspace.transfer_ownership': (role) => role === 'owner',
+  /** ADM-01 관리자 화면 멤버 목록 (이메일·마지막 활동·비활성화된 멤버 포함) */
+  'workspace.list_members': (role) => admin(role),
+  /** ADM-01 관리자 지정·해제: 소유자만, 소유자 자신·자기 자신은 대상이 아니다 */
+  'member.change_role': (role, c) =>
+    role === 'owner' && !c.isSelf && !!c.targetRole && c.targetRole !== 'owner',
+  /** ADM-02 ⁴ 멤버 비활성화 */
+  'member.deactivate': manageMember,
+  /** ADM-02 재활성화 (비활성화와 같은 권한) */
+  'member.reactivate': manageMember,
   /** MSG-01 채널 멤버만 메시지를 쓸 수 있다 */
   'message.post': (_role, c) => !!c.isChannelMember,
   /** MSG-05 자기 메시지만 */

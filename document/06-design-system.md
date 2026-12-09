@@ -2,7 +2,7 @@
 
 > 기준 문서: [03-requirements.md](./03-requirements.md) §15 UX, [04-architecture.md](./04-architecture.md) §4 (`packages/ui`, `packages/config`)
 > 브랜드 참고: 세아상역 CI 및 기업 사이트 <https://www.sae-a.com> (2026-12-08 확인)
-> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M4 점검) · 상태: **초안 (v0.2)**. v0.2에서 브랜드 기준색을 CI 블루로 바꾸고 회사 로고 사용 규정을 추가했다.
+> 작성일: 2026-12-08 · 갱신: 2026-12-09 (M4 점검, ADM 점검) · 상태: **초안 (v0.3)**. v0.2에서 브랜드 기준색을 CI 블루로 바꾸고 회사 로고 사용 규정을 추가했다.
 
 ---
 
@@ -343,14 +343,15 @@ CI 로고 이미지는 픽셀을 분석했고, 사이트 색과 글꼴은 HTML�
 | **Checkbox / Radio / Switch** | | | 알림 설정 (NOTI-03) |
 | **Avatar** | 20 / 24 / 32 / 36 / 72 / 192 · 원형 | 이미지 / 이니셜(배경은 사용자 ID로 6색 중 결정) | 6색: ink-500, blue-600, pine-500, `#8E5BB8`, `#B5502F`, `#627525` (흰 이니셜 대비 5.43 / 4.70 / 5.39 / 4.84 / 5.06 / 5.13, 모두 AA) |
 | **PresenceDot** | 8 / 10 / 12 | online(채움) / away(테두리만) / dnd(달) / offline(숨김) | 아바타 우하단, 배경색 테두리 2px. 사이드바 DM 링크 안에서는 장식(이름이 상태에 따라 바뀌지 않게), 프로필 카드에서 문구로 읽는다. dnd는 NOTI-05(M3). 자리 비움 원의 안쪽과 테두리는 놓인 면(canvas·sidebar·rail) 색이라 어느 면에서도 빈 원으로 보인다 |
-| **Badge** | `mention`(red), `count`(ink-600), `dot` | 99+ 표시 (NOTI-01) | `radius-full`, `caption` 700. 보이는 숫자는 `aria-hidden`이고 문구("멘션 3개")를 sr-only로 읽는다. 바깥 링크 이름에 이미 있으면 문구를 생략한다. 개수를 모르는 안 읽음(DM)은 `dot` |
+| **Badge** | `mention`(red), `count`(ink-600), `dot` | 99+ 표시 (NOTI-01) | `radius-full`, `caption` 700. 보이는 숫자는 `aria-hidden`이고 문구("멘션 3개")를 sr-only로 읽는다. 바깥 링크 이름에 이미 있으면 문구를 생략한다. 개수를 모르는 안 읽음(DM)은 `dot`. **관리 화면 역할·상태 라벨**(ADM-01·02): 관리자·소유자는 `radius-full` + `bg.mention` + `text.link` `caption` 700(대비 라이트 6.00 / 다크 6.78), 비활성화됨·나감은 `border.strong` 1px 테두리 + `text.secondary` `caption` 600(테두리 대비 3:1 이상), 일반 멤버·활성은 라벨 없이 본문 글자. 지금은 `MembersPanel.tsx` 안의 span이다 — 두 번째 쓰는 곳이 생기면 Badge `label` 변형으로 옮긴다 |
 | **Tooltip** | | 지연 400ms | ink-900 배경, 흰 `caption` |
 | **Popover** | | Esc·바깥 클릭으로 닫힘, 포커스 복귀 | `radius-lg`, `shadow-md` (이모지 선택기, 프로필 카드) |
 | **Menu / ContextMenu** | | 키보드 이동, 단축키 표시 | `radius-lg`, `shadow-md` |
-| **Modal / Dialog** | `sm 440`, `md 560`, `lg 720` | | `radius-xl`(20px), 위험 동작은 확인 다이얼로그 (UX-03) |
+| **Modal / Dialog** | `sm 440`, `md 560`, `lg 720` | | `radius-xl`(20px), 위험 동작은 확인 다이얼로그 (UX-03). 관리 화면(ADM): 멤버 비활성화 확인(`danger` 버튼), 소유권 이전(대상 선택 + 비밀번호 재확인, 틀리면 입력란 `aria-invalid` + 오류 문구를 한 번만 알리고 창은 열린 채), slug 변경 확인, 워크스페이스 나가기(소유자는 처음부터 "소유권을 먼저 넘기세요" 안내 + [멤버 관리로 이동]만). 닫으면 포커스를 연 요소(메뉴에서 열었으면 그 행의 메뉴 버튼)로 되돌린다 |
 | **Toast** | `info`, `success`, `error` | 5초 후 자동으로 닫힘, [실행 취소] 액션 | 화면 좌하단 |
 | **Banner** | `info`(blue-50), `warning`(amber-50), `offline`(ink-900) · 면 `canvas`(기본) / `sidebar`(레일 색 면 + `text.sidebar` 글자 + `text.sidebar-muted` 1px 테두리: 다크의 반투명 `bg.mention`은 사이드바와 구분되지 않는다) | 닫기(선택), 동작 버튼 줄 | "연결 중…" (RT-04), 알림 권한 요청 (NOTI-04, 사이드바 맨 위. 닫으면 이 기기에서 다시 보이지 않는다), 검색어 안내 (SRCH-02 warning). 데스크톱·딥링크(M4, 앱 상단 띠 `rounded-none` `text-xs`): 업데이트 준비(`info` + 내려받기 아이콘 + [다시 시작하여 업데이트], 실패하면 [다시 시도] + `text.danger` 문구, DESK-04) · 웹 메시지 링크로 처음 들어왔을 때 "데스크톱 앱에서 열기" 제안(`info` + 모니터 아이콘 + secondary 버튼, 닫으면 이 기기에서 다시 보이지 않는다, DESK-05) · 딥링크를 열 수 없음(`warning` + 경고 아이콘, 닫기, DESK-05). 아이콘 + 문구로 알리고 색만으로 구분하지 않는다. `live`면 `role="status"` |
-| **Tabs** | `underline`, `pill` | | 검색 결과 탭, Activity 필터, 채널 상세(정보·파일), 설정 대화상자(프로필·알림·**데스크톱 앱**·보안). "데스크톱 앱" 탭은 데스크톱 앱에서만 보이고, 셸 메뉴 "설정…"이 이 탭으로 연다(DESK-06) |
+| **Tabs** | `underline`, `pill` | | 검색 결과 탭, Activity 필터, 채널 상세(정보·파일), 관리 화면(멤버·설정, `?tab=members\|settings`), 설정 대화상자(프로필·알림·**데스크톱 앱**·보안). "데스크톱 앱" 탭은 데스크톱 앱에서만 보이고, 셸 메뉴 "설정…"이 이 탭으로 연다(DESK-06) |
+| **Table** | – | – | **보류(2026-12-09 ADM 디자인 검토)**: 쓰는 곳이 관리 화면 멤버 목록 하나뿐이라 지금은 기능 안의 네이티브 `<table>`(`th scope="col"`, 이름 칸 `th scope="row"`, 동작 칸 sr-only 머리글). 두 번째 목록(초대 목록, 감사 로그 등)이 생기면 `ui-component` 스킬로 만든다: 머리글 `bg.subtle`, 행 구분 `border.default`, 행 머리글, 검색·필터 결과 수 낭독(live) |
 | **Skeleton** | 메시지 / 사이드바 항목 | | 로딩 상태 (UX-01) |
 | **EmptyState** | 일러스트 + 제목 + 설명 + CTA | | `brand.gradient`는 일러스트 배경에만 (UX-02) |
 

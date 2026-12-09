@@ -60,3 +60,13 @@
 - 목록 시각은 `whenLabel`(오늘이면 시각만, 아니면 날짜 + 시각)
 - 하위 경로 실행: 서버가 준 스토리지·아바타 절대 URL은 `viaBasePath()`(lib/basePath.ts)로 `{BASE_PATH}/s3`·`{BASE_PATH}/api/v1`로 바꿔 요청한다(원점은 빌드 env `WEAVE_PUBLIC_S3_ORIGIN`·`WEAVE_PUBLIC_API_ORIGIN`, 기본 `http://localhost:8333`·`http://localhost:4000/api/v1`, BASE_PATH가 없으면 그대로). `scripts/s3-proxy.mjs`는 내부 주소 기준으로 서명(X-Amz-SignedHeaders)·만료를 검증한 뒤 그대로 넘긴다
 
+
+## ADM
+- 관리 화면은 `features/admin`(`AdminPage` 탭 `?tab=members|settings`, `MembersPanel`, `WorkspaceSettingsPanel`, `TransferOwnershipDialog`). 관리자·소유자만 메뉴가 보이고, 직접 주소로 오면 금지 화면을 그린다(서버도 403). 멤버 목록은 TanStack Query 무한 페이지이고 응답·`member.*`·`user.updated`는 `memberCache.ts`의 `setQueryData`로 반영한다. 표는 네이티브 `<table>`(06 §5.1 Table 보류)
+- 비활성화·나간 멤버: bootstrap `inactiveUsers`는 이름 표시 전용(비활성화만 "(비활성화됨)", 나간 사람은 표식 없음). 멘션 자동완성·DM 대상·빠른 전환기·멤버 선택은 `users`(활성)만 쓴다
+- 워크스페이스에서 빠짐(04 §7.5 6번): 본인 대상 `member.deactivated`/`member.left`, 재연결 `ready.cursors`에 없는 불러온 워크스페이스, bootstrap 404·403은 모두 `features/shell/useWorkspaceExit.ts`로 처리한다(레일에서 빼고 다른 워크스페이스로 옮긴 뒤 안내, 그 wid 캐시 정리)
+- slug 주소 `/s/:slug/*`는 `GET /workspaces/by-slug`로 찾아 `/w/:wid/*`로 바꾼다(쿼리 유지). 앱 안 링크는 계속 ID 기준
+- 보안 헤더(ADM-04): 정책은 `@weave/shared`의 `webSecurityHeaders()` 한 곳이다. `scripts/security-headers.mjs`가 환경 → 옵션 변환과 `frame-src`(PDF 미리보기 iframe, 스토리지 origin만) 덮어쓰기를 맡고, serve-proxied·`vite preview`가 같은 함수를 쓴다. vite dev(5173)는 HMR 인라인 스크립트 때문에 CSP를 붙이지 않는다 → **CSP 확인은 5180(serve-proxied)에서** 한다
+  - 인라인 `<script>`, `eval`, 외부 CDN을 쓰지 않는다(script-src `'self'`만). 새 외부 origin(이미지·연결)이 필요하면 공용 정책을 고친다
+  - 운영 호스팅 설정: `node scripts/security-headers.mjs --nginx`(CloudFront면 `--json`). 운영(https) 모드는 `WEAVE_PUBLIC_API_URL`·`WEAVE_PUBLIC_GATEWAY_URL`·`WEAVE_S3_PUBLIC_ENDPOINT`가 없으면 실패한다. 예시: `deploy/nginx-security-headers.conf.example`(생성 결과, 손으로 고치지 않는다)
+- 5180 serve-proxied: HSTS·`upgrade-insecure-requests`는 HTTPS일 때만 붙인다 — `WEAVE_PROXIED_HTTPS=1`, 또는 `x-forwarded-proto: https`, 그것도 없으면 Host가 `WEAVE_EXTRA_WEB_ORIGINS`의 호스트일 때. 포트는 `WEAVE_PROXIED_PORT`(기본 5180). 쿠키 `Path=/api/…`를 기준 경로가 붙은 주소로 바꿔 준다

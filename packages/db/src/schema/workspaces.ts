@@ -35,7 +35,10 @@ export const workspaces = pgTable(
     id: id(),
     name: text().notNull(),
     slug: citext().notNull().unique(),
+    /** WS-05 아이콘 webp 접두 경로 ws/{wid}/icon/v{버전} */
     iconKey: text(),
+    /** WS-05 아이콘을 바꿀 때마다 +1 (서명 URL 경로) */
+    iconVersion: integer().notNull().default(0),
     ownerId: uuid()
       .notNull()
       .references(() => users.id),

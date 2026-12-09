@@ -32,6 +32,10 @@ export const LIMITS = {
   /** MSG-03 이 인원을 넘는 채널에서 @channel/@here 확인 */ broadcastConfirmThreshold: 50,
   /** WS-01 */ workspaceNameMaxLength: 50,
   /** FILE-01 기본값. 워크스페이스 설정으로 바꿀 수 있다 */ fileMaxSizeMbDefault: 100,
+  /** WS-05 워크스페이스 설정으로 정할 수 있는 파일 크기 한도의 상한(MB). 03 §17 Q5 확정 전 잠정 */ fileMaxSizeMbMax: 1024,
+  /** WS-05 기본 채널(새 멤버 자동 참여) 수 */ defaultChannelsMax: 20,
+  /** WS-05 워크스페이스 아이콘 원본 크기 */ workspaceIconMaxSizeMb: 5,
+  /** ADM-01 관리자 멤버 목록 한 페이지 */ adminMembersPageSize: 50,
   /** FILE-01 */ filesPerMessage: 10,
   /** FILE-01 05 files.name */ fileNameMaxLength: 255,
   /** FILE-04 대화방 파일 목록 한 페이지 */ channelFilesPageSize: 30,
@@ -81,6 +85,8 @@ export const TIMINGS = {
   /** SRCH-06 작성·편집·삭제가 검색에 반영되기까지 (목표) */ searchIndexDelayMs: 5_000,
   /** NOTI-06 같은 사용자에게 이메일 알림은 이 간격에 한 통 */ emailNotifyIntervalMs: 60 * 60_000,
   /** MSG-10 임시 저장 PUT 디바운스 (클라이언트) */ draftSaveDebounceMs: 1_000,
+  /** WS-05 slug를 바꾼 뒤 이전 slug로 들어와도 새 slug로 보내는 기간 (그동안 다른 워크스페이스가 쓸 수 없다) */
+  slugRedirectTtlMs: 30 * 24 * 60 * 60_000,
 } as const;
 
 /** WS-03 초대 링크 만료 선택지 (null = 무제한) */

@@ -36,7 +36,11 @@ export interface JobLane {
 export const DEFAULT_LANES: JobLane[] = [
   { name: 'push', kinds: ['notify.push'], concurrency: 4 },
   { name: 'mail', kinds: ['mail.invite', 'notify.email'], concurrency: 2 },
-  { name: 'files', kinds: ['file.process', 'avatar.process'], concurrency: 2 },
+  {
+    name: 'files',
+    kinds: ['file.process', 'avatar.process', 'workspace_icon.process'],
+    concurrency: 2,
+  },
   { name: 'notify', kinds: ['notify.message', 'notify.reaction'], concurrency: 2 },
 ];
 

@@ -46,6 +46,14 @@ export function reduceRailEvent(
       return { summary: s, stale: true };
     case 'channel.member_left':
       return { summary: s, stale: !!me && e.data.userIds.includes(me) };
+    // WS-05 이름·아이콘이 바뀜 → 레일 목록(GET /workspaces)을 다시 받는다
+    case 'workspace.updated':
+      return { summary: s, stale: true };
+    // ADM-01/02, WS-06 내 역할이 바뀌었거나 내가 빠졌다 → 목록에서 빠지거나 역할이 바뀐다
+    case 'member.role_changed':
+    case 'member.deactivated':
+    case 'member.left':
+      return { summary: s, stale: !!me && e.data.userId === me };
     default:
       return { summary: s, stale: false };
   }

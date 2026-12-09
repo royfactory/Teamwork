@@ -92,6 +92,13 @@
       "when": 1796775889362,
       "tag": "0012_jobs_notify_push",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796797990893,
+      "tag": "0013_adm_workspace_icon",
+      "breakpoints": true
     }
   ]
 }

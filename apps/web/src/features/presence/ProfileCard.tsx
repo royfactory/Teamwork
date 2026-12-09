@@ -10,7 +10,7 @@ import { timeLabel, whenLabel } from '../../lib/format';
 import { displayName } from '../../lib/names';
 import { zoneDiffLabel } from '../../lib/time';
 import { usePresence, watchUser } from '../../stores/presence';
-import { useWorkspaces } from '../../stores/workspace';
+import { useWorkspaces, type WsUser } from '../../stores/workspace';
 
 /** PRES-01 이 사용자를 화면에 보이는 동안 presence.watch에 올린다 */
 export function useWatchPresence(userId: string | null | undefined) {
@@ -139,7 +139,7 @@ export function ProfileTrigger({
   decorative,
   label,
 }: {
-  user: UserDto | undefined;
+  user: WsUser | undefined;
   wid: string;
   myZone: string;
   me: string;
@@ -149,7 +149,8 @@ export function ProfileTrigger({
   /** 버튼 이름 (보이는 글자를 포함해야 한다, WCAG 2.5.3). 기본은 "프로필: 이름" */
   label?: string;
 }) {
-  if (!user) return <>{children}</>;
+  // ADM-02 비활성화·나간 사람은 최소 프로필만 있다 → 카드(메시지 보내기 포함)를 열지 않는다
+  if (!user || user.inactive) return <>{children}</>;
   return (
     <Popover
       label={t('profile.title', { name: displayName(user) })}

@@ -17,4 +17,13 @@ describe('SRCH-05 MSG-01 작성기 자동 포커스 가드', () => {
     expect(focusInOtherField(document.body)).toBe(false);
     expect(focusInOtherField(null)).toBe(false);
   });
+
+  it('MSG-01 메뉴·팝오버가 열려 있으면 작성기가 포커스를 가져가지 않는다 (열자마자 닫히지 않게)', () => {
+    document.body.innerHTML = `<a href="#">x</a><div role="menu"><div role="menuitem">설정</div></div>`;
+    expect(focusInOtherField(document.querySelector('a'))).toBe(true);
+    document.body.innerHTML = `<a href="#">x</a><div data-radix-popper-content-wrapper><div>카드</div></div>`;
+    expect(focusInOtherField(document.querySelector('a'))).toBe(true);
+    document.body.innerHTML = `<a href="#">x</a>`;
+    expect(focusInOtherField(document.querySelector('a'))).toBe(false);
+  });
 });

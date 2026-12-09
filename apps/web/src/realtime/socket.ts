@@ -48,6 +48,11 @@ type Handlers = {
   onOpen?: () => void;
   /** 안 불러온 워크스페이스의 레일 요약을 이벤트만으로 맞출 수 없을 때 (서버 요약을 다시 받는다) */
   onSummaryStale?: () => void;
+  /**
+   * 불러온 워크스페이스인데 `ready.cursors`에 없다 = 서버가 구독하지 않았다(끊긴 사이 비활성화·나감 등).
+   * 셸이 bootstrap을 다시 받아 확인한다 (계약 변경 없이 클라이언트에서 메우는 보안 검토 보강)
+   */
+  onMissingWorkspaces?: (wids: string[]) => void;
 };
 
 class RealtimeSocket {
@@ -235,6 +240,8 @@ class RealtimeSocket {
         }
         if (store.byWs[e.wid]) {
           store.apply(e);
+          // 화면별 쿼리 캐시(관리자 멤버 목록 등)를 setQueryData로 고치는 구독자. 멱등은 구독자가 지킨다
+          for (const l of eventListeners) l(e);
           // THR-04/05 다른 사람의 답글·내 팔로우 변화 → 사이드바 "스레드" 수를 다시 받는다
           const me = useSession.getState().me?.id;
           if (
@@ -248,11 +255,13 @@ class RealtimeSocket {
           this.handlers?.onSummaryStale?.();
         break;
       }
-      case 'ready':
+      case 'ready': {
         for (const [wid, seq] of Object.entries(f.cursors)) {
           if (store.byWs[wid]) store.setCursor(wid, seq);
           else useRail.getState().setCursor(wid, seq);
         }
+        const missing = Object.keys(store.byWs).filter((wid) => !(wid in f.cursors));
+        if (missing.length) this.handlers?.onMissingWorkspaces?.(missing);
         this.attempt = 0;
         this.subRetried = false;
         this.stopSync(); // RT-03 이제 WebSocket으로 받는다
@@ -262,6 +271,7 @@ class RealtimeSocket {
         useSocketStatus.setState({ status: 'open', everOpened: true });
         this.handlers?.onOpen?.();
         break;
+      }
       case 'error':
         // backend 결정 (8)(9): subscribe의 RATE_LIMITED만 다시 보낸다(frame이 없으면 subscribe로 본다).
         // typing·focus 등 다른 프레임 오류(서버 구현 전 BAD_FRAME 포함)는 무시한다
@@ -368,6 +378,13 @@ export function cursors(): Record<string, number> {
       Object.values(useWorkspaces.getState().byWs).map((w) => [w.wid, w.cursor]),
     ),
   };
+}
+
+const eventListeners = new Set<(e: WeaveEvent) => void>();
+/** 불러온 워크스페이스의 이벤트를 스토어에 반영한 뒤 받는다. 해제 함수를 돌려준다 */
+export function onRealtimeEvent(fn: (e: WeaveEvent) => void): () => void {
+  eventListeners.add(fn);
+  return () => void eventListeners.delete(fn);
 }
 
 export const realtime = new RealtimeSocket();

@@ -10,7 +10,7 @@ import { displayName } from '../../lib/names';
 import { suggestChannels, suggestUsers } from '../../lib/suggest';
 import { realtime } from '../../realtime/socket';
 import { typingKey, typingPhrase, typingUsers, usePresence } from '../../stores/presence';
-import { draftKey, useWorkspaces } from '../../stores/workspace';
+import { activeUsers, draftKey, useWorkspaces } from '../../stores/workspace';
 
 // ── MSG-03 / MSG-04 자동완성 ──────────────────────────────
 
@@ -26,7 +26,7 @@ export function useSuggestSource(
     () => ({
       users: (q) =>
         suggestUsers(q, {
-          users: Object.values(ws.users),
+          users: activeUsers(ws),
           memberIds,
           me: ws.me.userId,
           broadcast,

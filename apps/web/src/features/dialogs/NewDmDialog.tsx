@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../../api/client';
 import { errorText, t } from '../../i18n';
-import { useWorkspaces, type WorkspaceState } from '../../stores/workspace';
+import { activeUsers, useWorkspaces, type WorkspaceState } from '../../stores/workspace';
 import { UserPicker } from './UserPicker';
 
 /** CH-06/07 새 메시지: 1명 → DM, 2~8명 → 그룹 DM, 아무도 안 고르면 나에게 보내기 */
@@ -59,7 +59,7 @@ export function NewDmDialog({
       }
     >
       <UserPicker
-        users={Object.values(ws.users)}
+        users={activeUsers(ws)}
         selected={selected}
         onToggle={toggle}
         label={t('dialog.dm.search')}

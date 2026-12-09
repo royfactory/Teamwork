@@ -1,12 +1,5 @@
 import type { Editor } from '@weave/editor';
-import type {
-  ChannelDto,
-  ChannelMemberDto,
-  Doc,
-  MessageDto,
-  ReadStateDto,
-  UserDto,
-} from '@weave/shared';
+import type { ChannelDto, ChannelMemberDto, Doc, MessageDto, ReadStateDto } from '@weave/shared';
 import {
   Button,
   DateDivider,
@@ -33,7 +26,7 @@ import { rememberVisit } from '../../lib/quickSwitch';
 import { buildTimeline } from '../../lib/timeline';
 import { inTimeline } from '../../stores/messages';
 import { useSession } from '../../stores/session';
-import { draftKey, useWorkspaces } from '../../stores/workspace';
+import { draftKey, useWorkspaces, type WsUser } from '../../stores/workspace';
 import { MessageList, type ListItem, type MessageListHandle } from './MessageList';
 import { JoinedRow, MessageRow, PendingRow } from './MessageRow';
 import { MessageContext } from './MessageContext';
@@ -777,7 +770,7 @@ function CenterSpinner() {
 }
 
 /** NOTI-05 DM 상대가 방해금지 중이면 작성기 위에 알린다 (보낼 수는 있다, 알림만 가지 않는다) */
-function DmDndNotice({ user, timeZone }: { user: UserDto; timeZone: string }) {
+function DmDndNotice({ user, timeZone }: { user: WsUser; timeZone: string }) {
   const dnd = useInDnd(user);
   if (!dnd || !user.dndUntil) return null;
   return (

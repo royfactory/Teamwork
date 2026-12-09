@@ -36,7 +36,7 @@ describe('마이그레이션', () => {
     const rows = await q<{ n: number }>(
       'SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations',
     );
-    expect(rows[0]!.n).toBe(13);
+    expect(rows[0]!.n).toBe(14);
   });
 
   it('다시 실행해도 아무 일도 일어나지 않는다', async () => {
@@ -44,7 +44,7 @@ describe('마이그레이션', () => {
     const rows = await q<{ n: number }>(
       'SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations',
     );
-    expect(rows[0]!.n).toBe(13);
+    expect(rows[0]!.n).toBe(14);
   });
 
   it('05 §2.1의 테이블 25개가 모두 있다', async () => {

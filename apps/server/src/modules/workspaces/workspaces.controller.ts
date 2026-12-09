@@ -10,10 +10,8 @@ import {
 } from '@weave/db';
 import {
   CreateWorkspaceBody,
-  LIMITS,
   type BootstrapResponse,
   type CreateWorkspaceResponse,
-  type WorkspaceDto,
   type WorkspaceListItemDto,
   type WorkspaceRole,
 } from '@weave/shared';
@@ -36,15 +34,8 @@ import { myDrafts } from '../drafts/drafts.js';
 import { toNotificationPrefs } from '../notifications/notifications.controller.js';
 import { unreadThreadCount } from '../threads/threads.service.js';
 import { toUserDto } from '../users/user.mapper.js';
-
-type WorkspaceRow = typeof workspaces.$inferSelect;
-const toWorkspaceDto = (w: WorkspaceRow, role: WorkspaceRole): WorkspaceDto => ({
-  id: w.id,
-  name: w.name,
-  slug: w.slug,
-  iconUrl: null,
-  role,
-});
+import { settingsOf, toWorkspaceDetailDto, toWorkspaceDto } from './workspace.mapper.js';
+import { claimSlug } from './workspace.repo.js';
 
 @Controller('workspaces')
 export class WorkspacesController {
@@ -106,6 +97,8 @@ export class WorkspacesController {
     try {
       const { result } = await this.publisher.run(async (tx, events) => {
         const wid = uuidv7();
+        // WS-05 다른 워크스페이스가 30일 안에 쓰던 slug는 아직 쓸 수 없다 (이전 URL이 그쪽으로 간다)
+        if (!(await claimSlug(tx, null, body.slug))) throw new DomainError('SLUG_TAKEN');
         const [w] = await tx
           .insert(workspaces)
           .values({ id: wid, name: body.name, slug: body.slug, ownerId: me.userId })
@@ -191,11 +184,14 @@ export class WorkspacesController {
       rows.filter((r) => isDm(r.c)).map((r) => r.c.id),
     );
 
-    const members = await this.db
-      .select({ u: users })
+    const everyone = await this.db
+      .select({ u: users, status: workspaceMembers.status })
       .from(workspaceMembers)
       .innerJoin(users, eq(users.id, workspaceMembers.userId))
-      .where(and(eq(workspaceMembers.workspaceId, wid), eq(workspaceMembers.status, 'active')));
+      .where(eq(workspaceMembers.workspaceId, wid));
+    const members = everyone.filter((m) => m.status === 'active');
+    // ADM-02/WS-06 비활성화·나간 멤버는 이름 표시 전용 목록으로 따로 준다 (멘션 자동완성·DM 대상에 섞이지 않게)
+    const inactive = everyone.filter((m) => m.status === 'deactivated' || m.status === 'left');
 
     const meRow = members.find((m) => m.u.id === actor.userId)?.u;
     const [memberRow] = await this.db
@@ -209,7 +205,7 @@ export class WorkspacesController {
     ]);
 
     return {
-      workspace: toWorkspaceDto(w, actor.role),
+      workspace: toWorkspaceDetailDto(w, actor.role),
       me: { userId: actor.userId, role: actor.role, manualAway: meRow?.presenceManual === 'away' },
       channels: rows.map((r) => ({
         ...toChannelDto(r.c, dms.get(r.c.id) ?? null),
@@ -221,11 +217,24 @@ export class WorkspacesController {
         notify: r.notify as 'default' | 'all' | 'mentions' | 'none',
       })),
       users: members.map((m) => toUserDto(m.u)),
+      inactiveUsers: inactive.map((m) => {
+        const u = toUserDto(m.u);
+        return {
+          user: {
+            id: u.id,
+            name: u.name,
+            displayName: u.displayName,
+            avatarUrl: u.avatarUrl,
+            avatarUrls: u.avatarUrls ?? null,
+          },
+          status: m.status as 'deactivated' | 'left',
+        };
+      }),
       threads: { unreadCount: threadsUnread },
       activity: { unreadCount: activityUnread.get(actor.userId) ?? 0 },
       drafts,
       ...(memberRow ? { notifications: toNotificationPrefs(memberRow) } : {}),
-      limits: { maxFileSizeMb: w.settings.maxFileSizeMb ?? LIMITS.fileMaxSizeMbDefault },
+      limits: { maxFileSizeMb: settingsOf(w).maxFileSizeMb },
       eventSeq: counter.lastSeq,
     };
   }

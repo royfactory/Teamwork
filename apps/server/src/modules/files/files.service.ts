@@ -2,7 +2,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import { files, messages, workspaces, type Database } from '@weave/db';
 import type { StorageProvider } from '@weave/providers';
 import {
-  LIMITS,
   TIMINGS,
   type FileDto,
   type FileUrlsBody,
@@ -19,6 +18,7 @@ import { DomainError, notFound } from '../../common/errors/domain-error.js';
 import { DB, STORAGE } from '../../common/infra/tokens.js';
 import { can } from '../../common/permission/policy.js';
 import { Publisher } from '../../realtime/publisher/publisher.js';
+import { settingsOf } from '../workspaces/workspace.mapper.js';
 import { requireReadable } from '../channels/channel.repo.js';
 import { toMessageDto } from '../messages/message.mapper.js';
 import {
@@ -92,7 +92,8 @@ export class FilesService {
       .select({ settings: workspaces.settings })
       .from(workspaces)
       .where(eq(workspaces.id, actor.workspaceId));
-    const maxBytes = (w?.settings.maxFileSizeMb ?? LIMITS.fileMaxSizeMbDefault) * MB;
+    if (!w) throw notFound();
+    const maxBytes = settingsOf(w).maxFileSizeMb * MB;
     if (body.size > maxBytes)
       throw new DomainError(
         'FILE_TOO_LARGE',

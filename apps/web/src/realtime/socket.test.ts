@@ -88,6 +88,16 @@ describe('RT-01 / WS-02 실시간 연결', () => {
     expect(ws.subs()).toHaveLength(2);
   });
 
+  it('ADM-02 RT-03 불러온 워크스페이스가 ready.cursors에 없으면(끊긴 사이 빠짐) 셸에 알린다', () => {
+    const onMissingWorkspaces = vi.fn();
+    realtime.start({ onResync: vi.fn(), onSummaryStale: vi.fn(), onMissingWorkspaces });
+    const ws = FakeWS.last!;
+    ws.frame({ t: 'ready', cursors: { [LOADED]: 9 } });
+    expect(onMissingWorkspaces).not.toHaveBeenCalled();
+    ws.frame({ t: 'ready', cursors: { 'w-other': 40 } });
+    expect(onMissingWorkspaces).toHaveBeenCalledWith([LOADED]);
+  });
+
   it('WS-02 안 불러온 워크스페이스의 이벤트는 레일 요약에 반영하고, 커서를 subscribe에 함께 보낸다', () => {
     const ws = FakeWS.last!;
     ws.frame({ t: 'ready', cursors: { [LOADED]: 9, 'w-other': 40 } });

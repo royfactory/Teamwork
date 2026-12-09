@@ -1,4 +1,4 @@
-import { files, messages, users } from '@weave/db';
+import { files, messages, users, workspaces } from '@weave/db';
 import type { StorageProvider } from '@weave/providers';
 import {
   ATTACHMENT_ONLY_MIME_TYPES,
@@ -14,6 +14,7 @@ import { thumbKey, withFiles } from '../modules/files/file.repo.js';
 import type { FileProcessJob } from '../modules/files/files.service.js';
 import { toMessageDto } from '../modules/messages/message.mapper.js';
 import { emitUserUpdated } from '../modules/users/timezone.js';
+import { toWorkspaceInfoDto } from '../modules/workspaces/workspace.mapper.js';
 import type { JobHandler } from './runner.js';
 
 /** 썸네일을 만들 이미지 원본 크기 상한 (그보다 크면 아이콘 카드로 보여준다) */
@@ -218,5 +219,85 @@ export function processAvatar(storage: StorageProvider): JobHandler {
     if (!updated) return;
     if (u.avatarKey) await storage.delete(AVATAR_SIZES.map((s) => `${u.avatarKey}/${s}.webp`));
     await emitUserUpdated(tx, events, updated);
+  };
+}
+
+/** workspace_icon.process 작업 페이로드 (job.workspaceId가 워크스페이스) */
+export interface WorkspaceIconProcessJob {
+  fileId: string;
+}
+
+export const workspaceIconVersionKey = (wid: string, version: number) =>
+  `ws/${wid}/icon/v${version}`;
+
+/** WS-05 Worker: 이미지인지 확인 → 정사각형 32/72/192 webp(EXIF 제거) → workspaces.icon_key·icon_version → workspace.updated */
+export function processWorkspaceIcon(storage: StorageProvider): JobHandler {
+  return async (tx, events, job) => {
+    const wid = job.workspaceId;
+    if (!wid) return;
+    const p = job.payload as WorkspaceIconProcessJob;
+    const [f] = await tx
+      .select()
+      .from(files)
+      .where(
+        and(
+          eq(files.workspaceId, wid),
+          eq(files.id, p.fileId),
+          eq(files.purpose, 'workspace_icon'),
+        ),
+      )
+      .for('update');
+    if (!f || f.deletedAt || f.status !== 'processing') return;
+    const stored = await storage.head(f.storageKey);
+    if (!stored || stored.size !== f.size) {
+      await tx
+        .update(files)
+        .set({ status: 'failed', deletedAt: new Date() })
+        .where(eq(files.id, f.id));
+      return;
+    }
+    const original = await storage.get(f.storageKey, {
+      maxBytes: LIMITS.workspaceIconMaxSizeMb * 1024 * 1024,
+    });
+    const detected = (await fileTypeFromBuffer(original.subarray(0, 4100)))?.mime;
+    const done = (status: 'ready' | 'failed') =>
+      tx
+        .update(files)
+        .set({ status, mimeDetected: detected ?? null, deletedAt: new Date() }) // 원본은 정리 대상
+        .where(eq(files.id, f.id));
+    if (!detected || !(IMAGE_MIME_TYPES as readonly string[]).includes(detected))
+      return void (await done('failed'));
+    const [w] = await tx.select().from(workspaces).where(eq(workspaces.id, wid)).for('update');
+    if (!w) return;
+    const version = w.iconVersion + 1;
+    const prefix = workspaceIconVersionKey(wid, version);
+    try {
+      for (const size of AVATAR_SIZES) {
+        const out = await sharp(original, { limitInputPixels: MAX_PIXELS })
+          .rotate()
+          .resize({ width: size, height: size, fit: 'cover', position: 'attention' })
+          .webp({ quality: 85 })
+          .toBuffer();
+        await storage.put(`${prefix}/${size}.webp`, out, 'image/webp');
+      }
+    } catch {
+      return void (await done('failed'));
+    }
+    const [updated] = await tx
+      .update(workspaces)
+      .set({ iconKey: prefix, iconVersion: version, updatedAt: new Date() })
+      .where(and(eq(workspaces.id, wid), eq(workspaces.iconVersion, w.iconVersion)))
+      .returning();
+    await done('ready');
+    if (!updated) return;
+    if (w.iconKey) await storage.delete(AVATAR_SIZES.map((s) => `${w.iconKey}/${s}.webp`));
+    events.emit(
+      wid,
+      'workspace.updated',
+      { kind: 'workspace' },
+      {
+        workspace: toWorkspaceInfoDto(updated),
+      },
+    );
   };
 }

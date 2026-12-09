@@ -72,6 +72,7 @@ beforeEach(() => {
 afterEach(() => {
   fake.uninstall();
   setNotificationNavigator(null);
+  vi.restoreAllMocks();
 });
 
 describe('DESK-02 뱃지 계산', () => {
@@ -133,15 +134,37 @@ describe('DESK 셸 연동', () => {
     expect(screen.getByTestId('where')).toHaveTextContent(`/w/${W1}/c/${C}`);
   });
 
-  it('DESK-05 참여하지 않은(또는 없는) 워크스페이스 링크는 이동하지 않고 안내한다', () => {
+  it('DESK-05 참여하지 않은(또는 없는) 워크스페이스 링크는 이동하지 않고 안내한다', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'x' } }), {
+        status: 404,
+      }),
+    );
     show();
     act(() =>
       fake.emit.link({ workspaceSlug: 'nope', channelId: C, messageId: null, threadRootId: null }),
     );
+    expect(await screen.findByText(/링크를 열 수 없습니다/)).toBeInTheDocument();
+    expect(fetch.mock.calls[0]![0]).toBe('/api/v1/workspaces/by-slug/nope');
     expect(screen.getByTestId('where')).toHaveTextContent('/w/x');
     expect(screen.getByRole('status')).toHaveTextContent('링크를 열 수 없습니다');
     fireEvent.click(screen.getByRole('button', { name: '닫기' }));
     expect(screen.queryByText(/링크를 열 수 없습니다/)).toBeNull();
+  });
+
+  it('WS-05 DESK-05 바꾸기 전 slug(30일 안)의 딥링크는 by-slug로 찾아 지금 워크스페이스로 연다', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ workspaceId: W2, slug: 'dev-team', redirected: true }), {
+        status: 200,
+      }),
+    );
+    show();
+    act(() =>
+      fake.emit.link({ workspaceSlug: 'old-dev', channelId: C, messageId: M, threadRootId: null }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('where')).toHaveTextContent(`/w/${W2}/c/${C}?m=${M}`),
+    );
   });
 
   it('DESK-05 deepLinkPath: 스레드 답글은 스레드를 연다', () => {
@@ -250,21 +273,26 @@ describe('DESK 디자인 검토 보정', () => {
     act(() => fake.emit.update({ version: '0.2.0' }));
     const btn = screen.getByRole('button', { name: '다시 시작하여 업데이트' });
     fireEvent.click(btn);
-    expect(btn).toBeDisabled();
+    expect(btn).toHaveAttribute('aria-disabled', 'true');
     await act(async () => reject(new Error('fail')));
     expect(screen.getByText('다시 시작하지 못했습니다. 다시 시도해 주세요.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(fake.bridge.restartToUpdate).toHaveBeenCalledTimes(2);
   });
 
-  it('DESK-05 같은 딥링크 실패가 반복되면 안내를 새로 그린다 (낭독되도록)', () => {
+  it('DESK-05 같은 딥링크 실패가 반복되면 안내를 새로 그린다 (낭독되도록)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'x' } }), {
+          status: 404,
+        }),
+    );
     show();
     const bad = { workspaceSlug: 'nope', channelId: C, messageId: null, threadRootId: null };
     act(() => fake.emit.link(bad));
-    const first = screen.getByText(/링크를 열 수 없습니다/);
+    const first = await screen.findByText(/링크를 열 수 없습니다/);
     act(() => fake.emit.link(bad));
-    const second = screen.getByText(/링크를 열 수 없습니다/);
-    expect(second).not.toBe(first);
+    await waitFor(() => expect(screen.getByText(/링크를 열 수 없습니다/)).not.toBe(first));
   });
 
   it('DESK-02 데스크톱 설정을 불러오지 못하면 alert와 다시 시도 (refetch)', async () => {

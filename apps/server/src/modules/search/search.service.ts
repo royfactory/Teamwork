@@ -99,7 +99,8 @@ export class SearchService {
         .where(
           and(
             eq(workspaceMembers.workspaceId, wid),
-            eq(workspaceMembers.status, 'active'),
+            // ADM-02 비활성화된 사람의 메시지는 남으므로 from:으로 찾을 수 있다 (나간 사람은 아니다)
+            inArray(workspaceMembers.status, ['active', 'deactivated']),
             or(
               sql`lower(${users.name}) = ${t}`,
               sql`lower(${users.displayName}) = ${t}`,
