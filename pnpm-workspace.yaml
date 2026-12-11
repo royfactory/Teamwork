@@ -66,6 +66,10 @@ minimumReleaseAgeExclude:
 
 savePrefix: ''
 
+# package.json 스크립트를 OS와 상관없이 bash 비슷한 JS 셸로 실행한다.
+# `WEAVE_TEST_KIND=integration vitest run` 같은 문법이 Windows(cmd)에서도 동작하게 한다
+shellEmulator: true
+
 # 의존성 설치 스크립트(postinstall 등)는 허용 목록으로만 실행한다.
 # 아래 패키지는 스크립트 없이도 동작하므로 명시적으로 막는다.
 #  - esbuild: 플랫폼 바이너리는 optionalDependencies로 설치됨

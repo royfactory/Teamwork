@@ -1,0 +1,22 @@
+# 줄바꿈은 저장소 기준 LF로 고정한다. Windows(core.autocrlf=true)에서 받아도
+# Prettier(endOfLine: lf) 검사, Docker 빌드에 들어가는 파일, 셸 스크립트가 깨지지 않게 한다.
+* text=auto eol=lf
+
+# Windows 배치 파일은 CRLF여야 cmd가 레이블·goto를 제대로 읽는다
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 바이너리
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.pdf binary
+*.zip binary

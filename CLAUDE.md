@@ -48,6 +48,7 @@ pnpm test:integration  # Docker 필요 (Testcontainers)
 pnpm build
 pnpm infra:down        # infra:reset 은 로컬 데이터 삭제 (먼저 사용자에게 확인)
 ```
+- **Windows**: 저장소 루트에서 `run.bat` 한 번으로 위 과정을 모두 실행한다(Node·pnpm·Docker·포트 점검 포함). `run.bat check`(점검만), `run.bat reseed`, `run.bat stop`. 패키지 스크립트는 `shellEmulator: true`(pnpm-workspace.yaml)라 `FOO=bar cmd` 문법이 Windows에서도 동작한다. 자식 프로세스로 `pnpm`을 spawn하지 않는다(Windows에서는 `pnpm.cmd`라 shell 없이 실패)
 - 특정 패키지만: `pnpm --filter @weave/server test`
 - DB: `pnpm db:generate --name=<설명>`(스키마 → 마이그레이션), `pnpm db:seed --reset`(다시 채우기), `pnpm db:seed:load`(메시지 100만 건, 약 5분)
 - E2E: 개발 서버를 띄운 상태(`pnpm db:seed --reset && pnpm dev`)에서 `pnpm --filter @weave/e2e test:e2e` (Playwright, 처음 한 번 `pnpm --filter @weave/e2e exec playwright install chromium`). CI에는 아직 넣지 않았다

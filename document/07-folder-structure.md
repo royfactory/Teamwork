@@ -16,6 +16,8 @@ sae-a-weave/
 │   ├── skills/                  # 반복 작업 절차 (§4)
 │   └── agents/                  # 역할별 서브에이전트 (§5)
 ├── .github/workflows/ci.yml     # lint · format · typecheck · test · build + pg_bigm 이미지 검사
+├── .gitattributes               # 줄바꿈 LF 고정 (*.bat만 CRLF). Windows에서 받아도 Prettier·Docker 빌드가 깨지지 않게
+├── run.bat                      # Windows 로컬 실행: 설치 점검 → install → infra → migrate·seed → dev (tools/run-local.mjs)
 ├── document/                    # 설계 문서 00~09 (진실의 원천, 09 = 운영), pdf/ = 읽는 판
 │   └── CLAUDE.md
 │
@@ -130,7 +132,8 @@ sae-a-weave/
 │   └── storage/s3.json          # SeaweedFS 개발용 S3 계정
 │
 ├── tools/
-│   └── docs-pdf/                # 설계서 PDF 빌드 (markdown-it + Mermaid + Playwright, Pretendard)
+│   ├── docs-pdf/                # 설계서 PDF 빌드 (markdown-it + Mermaid + Playwright, Pretendard)
+│   └── run-local.mjs            # run.bat 도우미: Node·pnpm 버전, .env, 포트 점검(preflight), 기동 후 브라우저 열기(wait-open)
 └── tests/
     ├── e2e/                     # Playwright (브라우저 2개 동시). specs/m1~m4-*.spec.ts, specs/adm-*.spec.ts(+ 도우미 adm.ts),
     │                            # specs/ux-04-responsive·ux-07-language·ux-a11y(axe-core), specs/perf/(WEAVE_E2E_PERF=1).
